@@ -212,8 +212,32 @@ chmod 600 "$CONFIG"
 say "6/6 Restart and check"
 cloudlinux-selector restart --json --interpreter nodejs --app-root "$APP_ROOT_NAME" >/dev/null 2>&1 || warn "restart failed: use Setup Node.js App › Restart"
 sleep "${CPANEL_MCP_WAIT:-5}"
-if curl -fsS --max-time 20 "https://$DOMAIN/" >/dev/null 2>&1; then ok "https://$DOMAIN/ answers"
-else warn "https://$DOMAIN/ does not answer yet$( [ -n "${CERT_MISSING:-}" ] && echo " (no certificate yet)"). Wait a minute, or look at the application's log in Setup Node.js App."
+PROBLEMS=0
+code_get="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "https://$DOMAIN/" 2>/dev/null || true)"
+case "$code_get" in
+  200) ok "https://$DOMAIN/ answers" ;;
+  000) PROBLEMS=1; warn "https://$DOMAIN/ does not answer$( [ -n "${CERT_MISSING:-}" ] && echo " (no certificate yet: generate it in cPanel › Let's Encrypt SSL, then run this script again)" || echo ": wait a minute, then run this script again")." ;;
+  403) PROBLEMS=1; warn "https://$DOMAIN/ answers 403: the web server cannot read ~/$DIR or its .htaccess. Check: ls -la ~/$DIR (folder 755, .htaccess 644)." ;;
+  *)   PROBLEMS=1; warn "https://$DOMAIN/ answers $code_get: look at the application in Setup Node.js App (log, Restart)." ;;
+esac
+if [ "$code_get" = 200 ]; then
+  # Assistants register with a POST. An incomplete one must reach the connector (400 in JSON);
+  # a 406 means the host's web firewall (ModSecurity) blocks it before.
+  post="$(curl -s -o /dev/null -w '%{http_code} %{content_type}' --max-time 20 -X POST "https://$DOMAIN/register" \
+          -H 'Content-Type: application/json' -d '{"client_name":"install-check"}' 2>/dev/null || true)"
+  case "$post" in
+    "400 application/json"*) ok "assistants can register (POST requests reach the connector)" ;;
+    406*|403*) PROBLEMS=1; warn "POST requests are blocked by the host's web firewall (answer ${post%% *}): assistants cannot connect.
+      In cPanel › ModSecurity, turn it off for $DOMAIN only (keep it on for your other domains), wait a minute,
+      then run this script again. No ModSecurity tool? Ask your host to allow JSON POST requests to $DOMAIN
+      (paths /register, /authorize, /token, /revoke, /mcp)." ;;
+    *) PROBLEMS=1; warn "unexpected answer to a test registration (${post:-none}): look at the application in Setup Node.js App." ;;
+  esac
+fi
+
+if [ "$PROBLEMS" != 0 ]; then
+  echo; echo "Not finished: fix the point(s) marked ⚠ above, then run this script again (nothing is created twice)."
+  exit 1
 fi
 
 cat <<EOF

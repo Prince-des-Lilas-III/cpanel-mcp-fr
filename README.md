@@ -650,6 +650,22 @@ The script shows what it will do and waits for your go-ahead, then: creates the 
 - If the host turned AutoSSL off, the script says so: generate the certificate in cPanel (Let's Encrypt SSL), then run it again.
 - The token it creates has full access to the account (cPanel cannot limit it); the connector still only reads, and this token is protected (see Protection of the connector itself).
 
+- At the end, the script checks that the address answers and that an assistant can register (POST request). If something is wrong, it explains what to do and stops: fix it, then run it again.
+
+### Problems met on shared hosting (o2switch)
+
+Seen during a real installation; the script avoids or reports them since version 0.24.4.
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `install-cpanel.sh: line …: /dev/fd/62: No such file or directory` | The cPanel Terminal runs in CageFS, without `/dev/fd`. | Fixed in 0.24.1: `git -C ~/cpanel-mcp-fr pull`, then run the script again. |
+| Let's Encrypt: `acme: error code 403 … Invalid response from http://…/.well-known/acme-challenge/…` | The subdomain folder (700) or its Passenger `.htaccess` (600) cannot be read by the web server. | Fixed in 0.24.3; on an older install: `chmod 755 ~/mcp.example.com` and `chmod 644 ~/mcp.example.com/.htaccess`, then "Generate" again in Let's Encrypt SSL. |
+| `curl -sI http://mcp.example.com/` answers `403 Forbidden` | Same cause: rights of the folder or of the `.htaccess`. | Same `chmod` commands. |
+| Claude: "Couldn't register with the sign-in service" | The host's web firewall (ModSecurity; at o2switch, header `server: o2switch-PowerBoost-v3`) blocks every POST request: `406 Not Acceptable` answer in HTML. | cPanel › ModSecurity: turn it off **for the connector's subdomain only**. Test: `curl -s -i -X POST https://mcp.example.com/register -H 'Content-Type: application/json' -d '{"client_name":"test"}' \| head -3` must answer `400` in `application/json`. No ModSecurity tool? Ask your host to allow JSON POST requests to that subdomain (`/register`, `/authorize`, `/token`, `/revoke`, `/mcp`). |
+| The script reports no certificate | AutoSSL turned off by the host. | cPanel › Let's Encrypt SSL › "Generate" for the subdomain, then run the script again. |
+
+The firewall adds little for this subdomain: the connector enforces HTTPS, OAuth with the owner password, attempt limits and short-lived tokens. Keep it on for your other sites.
+
 ### Installing on o2switch, step by step
 
 1. **Create a subdomain** for the server, e.g. `mcp.example.com` (cPanel › Subdomains), with its own folder, then install a certificate for it (Let's Encrypt).
@@ -682,8 +698,9 @@ The script shows what it will do and waits for your go-ahead, then: creates the 
      "api_token": "THE_TOKEN"
    }
    ```
-8. **Restart** the application (Setup Node.js App › Restart). `https://mcp.example.com/` should show one line of text.
-9. **Add the connector in your assistant** with the address `https://mcp.example.com/mcp` (see the table below). The consent page opens: check that the redirect matches your assistant, type the owner password and click "Autoriser" (allow).
+8. **Check rights and the firewall**: `chmod 755 ~/mcp.example.com` and `chmod 644 ~/mcp.example.com/.htaccess` (the web server must read them); in cPanel › ModSecurity, turn it off for this subdomain only (otherwise assistants cannot register, see Problems met).
+9. **Restart** the application (Setup Node.js App › Restart). `https://mcp.example.com/` should show one line of text.
+10. **Add the connector in your assistant** with the address `https://mcp.example.com/mcp` (see the table below). The consent page opens: check that the redirect matches your assistant, type the owner password and click "Autoriser" (allow).
 
 ### Using other assistants
 

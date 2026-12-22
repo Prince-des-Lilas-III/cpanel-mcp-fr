@@ -648,6 +648,22 @@ Le script affiche ce qu'il va faire et attend votre accord, puis : crée le sous
 - Si l'hébergeur a désactivé AutoSSL, le script le dit : générez le certificat dans cPanel (Let's Encrypt SSL), puis relancez-le.
 - Le jeton créé a un accès complet au compte (cPanel ne permet pas de le limiter) ; le connecteur ne fait pourtant que lire, et ce jeton est protégé (voir Protection du connecteur lui-même).
 
+- À la fin, le script vérifie que l'adresse répond et qu'un assistant peut s'enregistrer (requête POST). En cas de problème, il explique quoi faire et s'arrête : corrigez, puis relancez-le.
+
+### Problèmes rencontrés sur un hébergement mutualisé (o2switch)
+
+Constatés lors d'une vraie installation ; le script les évite ou les signale depuis la version 0.24.4.
+
+| Symptôme | Cause | Solution |
+|---|---|---|
+| `install-cpanel.sh: ligne …: /dev/fd/62: No such file or directory` | Le Terminal cPanel tourne dans CageFS, sans `/dev/fd`. | Corrigé en 0.24.1 : `git -C ~/cpanel-mcp-fr pull`, puis relancez le script. |
+| Let's Encrypt : `acme: error code 403 … Invalid response from http://…/.well-known/acme-challenge/…` | Le dossier du sous-domaine (700) ou son `.htaccess` Passenger (600) ne sont pas lisibles par le serveur web. | Corrigé en 0.24.3 ; sur une installation plus ancienne : `chmod 755 ~/mcp.example.com` et `chmod 644 ~/mcp.example.com/.htaccess`, puis « Générer » à nouveau dans Let's Encrypt SSL. |
+| `curl -sI http://mcp.example.com/` répond `403 Forbidden` | Même cause : droits du dossier ou du `.htaccess`. | Mêmes commandes `chmod`. |
+| Claude : « Impossible de s'enregistrer auprès du service de connexion » | Le pare-feu web de l'hébergeur (ModSecurity ; chez o2switch, en-tête `server: o2switch-PowerBoost-v3`) bloque toutes les requêtes POST : réponse `406 Not Acceptable` en HTML. | cPanel › ModSecurity : désactivez-le **pour le sous-domaine du connecteur seulement**. Test : `curl -s -i -X POST https://mcp.example.com/register -H 'Content-Type: application/json' -d '{"client_name":"test"}' \| head -3` doit répondre `400` en `application/json`. Sans outil ModSecurity, demandez à l'hébergeur d'autoriser les POST JSON vers ce sous-domaine (`/register`, `/authorize`, `/token`, `/revoke`, `/mcp`). |
+| Le script signale l'absence de certificat | AutoSSL désactivé par l'hébergeur. | cPanel › Let's Encrypt SSL › « Générer » pour le sous-domaine, puis relancez le script. |
+
+Le pare-feu n'apporte pas grand-chose à ce sous-domaine : le connecteur impose HTTPS, OAuth avec le mot de passe du propriétaire, des limites d'essais et des jetons courts. Gardez-le actif sur vos autres sites.
+
 ### Installation sur o2switch, étape par étape
 
 1. **Créer un sous-domaine** pour le serveur, par exemple `mcp.example.com` (cPanel › Sous-domaines), avec son propre dossier, puis lui installer un certificat (Let's Encrypt).
@@ -680,8 +696,9 @@ Le script affiche ce qu'il va faire et attend votre accord, puis : crée le sous
      "api_token": "LE_JETON"
    }
    ```
-8. **Redémarrer** l'application (Setup Node.js App › Restart). `https://mcp.example.com/` doit afficher une ligne de texte.
-9. **Ajouter le connecteur dans votre assistant**, avec l'adresse `https://mcp.example.com/mcp` (voir le tableau ci-dessous). La page d'autorisation s'ouvre : vérifiez que l'adresse de retour correspond à votre assistant, tapez le mot de passe du propriétaire et cliquez sur « Autoriser ».
+8. **Vérifier les droits et le pare-feu** : `chmod 755 ~/mcp.example.com` et `chmod 644 ~/mcp.example.com/.htaccess` (le serveur web doit pouvoir les lire) ; dans cPanel › ModSecurity, désactivez-le pour ce sous-domaine seulement (sinon les assistants ne peuvent pas s'enregistrer, voir Problèmes rencontrés).
+9. **Redémarrer** l'application (Setup Node.js App › Restart). `https://mcp.example.com/` doit afficher une ligne de texte.
+10. **Ajouter le connecteur dans votre assistant**, avec l'adresse `https://mcp.example.com/mcp` (voir le tableau ci-dessous). La page d'autorisation s'ouvre : vérifiez que l'adresse de retour correspond à votre assistant, tapez le mot de passe du propriétaire et cliquez sur « Autoriser ».
 
 ### Utiliser avec d'autres assistants
 

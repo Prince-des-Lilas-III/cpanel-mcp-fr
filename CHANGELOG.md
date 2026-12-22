@@ -3,6 +3,12 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.24.4 — 2026-12-22
+
+### Added
+- `install-cpanel.sh` now checks, at the end, that the address answers and that an assistant can register (test POST). A 403 (folder or `.htaccess` not readable) or a 406 (host web firewall, ModSecurity) is explained, and the script stops with what to do.
+- README: "Problems met on shared hosting" (CageFS `/dev/fd`, Let's Encrypt 403, ModSecurity 406, AutoSSL off) and a rights/firewall step in the manual install.
+
 ## 0.24.3 — 2026-12-22
 
 ### Fixed

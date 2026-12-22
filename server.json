@@ -3,7 +3,7 @@
   "name": "io.github.Prince-des-Lilas-III/cpanel-mcp-fr",
   "title": "cPanel (read-only)",
   "description": "Read-only, safety-first cPanel server: domains, SSL, MySQL, files, Git, email, DNS, logs. Only exposes what your host enables.",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "repository": {
     "url": "https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "cpanel-mcp-fr",
-      "version": "0.16.0",
+      "version": "0.17.0",
       "transport": {
         "type": "stdio"
       },

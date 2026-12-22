@@ -57,9 +57,10 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   │   ├── ssl_autossl_exclusions_list ... Domaines exclus d'AutoSSL
 │   │   ├── ssl_autossl_run .......... [v2] Lance une vérification AutoSSL (émission ou renouvellement)
 │   │   └── ssl_autossl_exclusions_set ... [v2] domain, excluded : Exclut un domaine d'AutoSSL ou le réintègre
-│   └── manual
-│       ├── ssl_manual_install ....... [v2] domain, certificate_file, key_file, cabundle_file, confirm : Installe un certificat à partir de fichiers du dossier d'envoi local ; la clé privée est envoyée à cPanel sans jamais passer par l'IA
-│       └── ssl_manual_delete ........ [v2] domain, confirm : Désinstalle le certificat d'un domaine
+│   ├── manual
+│   │   ├── ssl_manual_install ....... [v2] domain, certificate_file, key_file, cabundle_file, confirm : Installe un certificat à partir de fichiers du dossier d'envoi local ; la clé privée est envoyée à cPanel sans jamais passer par l'IA
+│   │   └── ssl_manual_delete ........ [v2] domain, confirm : Désinstalle le certificat d'un domaine
+│   └── ssl_tls_get .................. domain : Connexion TLS à un site : protocole et chiffrement, chaîne de certificats, validité, correspondance du nom, TLS 1.0/1.1 encore acceptés ou non. Seuls les domaines du compte sont contactés (jamais d'adresse interne).
 ├── mysql
 │   ├── mysql_restrictions_get ....... Règles de nommage : préfixe obligatoire, longueur maximale des noms de bases et d'utilisateurs
 │   ├── databases
@@ -87,9 +88,10 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   │   ├── mysql_tables_create ...... [v2] database, sql : Crée une table (CREATE TABLE montré avant exécution). Confirmation demandée à l'utilisateur dans son client.
 │   │   ├── mysql_tables_alter ....... [v2] database, table, sql : Modifie la structure d'une table (ALTER TABLE) ; copie de la table enregistrée avant. Confirmation demandée à l'utilisateur dans son client.
 │   │   └── mysql_tables_drop ........ [v2] database, table : Supprime une table ; export .sql enregistré sur cet ordinateur avant. Confirmation demandée à l'utilisateur dans son client.
-│   └── query
-│       ├── mysql_query_read ......... [v2] database, sql, max_rows : Exécute une requête en lecture seule (SELECT, SHOW, DESCRIBE, EXPLAIN) dans une transaction READ ONLY ; nombre de lignes limité
-│       └── mysql_query_write ........ [v2] database, sql : Exécute INSERT, UPDATE ou DELETE : simulée d'abord (nombre de lignes touchées, puis annulation), puis appliquée après confirmation. Confirmation demandée à l'utilisateur dans son client.
+│   ├── query
+│   │   ├── mysql_query_read ......... [v2] database, sql, max_rows : Exécute une requête en lecture seule (SELECT, SHOW, DESCRIBE, EXPLAIN) dans une transaction READ ONLY ; nombre de lignes limité
+│   │   └── mysql_query_write ........ [v2] database, sql : Exécute INSERT, UPDATE ou DELETE : simulée d'abord (nombre de lignes touchées, puis annulation), puis appliquée après confirmation. Confirmation demandée à l'utilisateur dans son client.
+│   └── mysql_slowqueries_get ........ [idée] database : Requêtes lentes si l'hébergeur expose le journal ou les statistiques ; sinon le signale clairement (à vérifier : probablement non disponible chez o2switch)
 ├── files
 │   ├── files_list ................... path, show_hidden : Contenu d'un dossier ; fichiers cachés ignorés par défaut, entrées sensibles toujours masquées
 │   ├── files_read ................... path : Contenu d'un fichier texte (taille limitée, fichiers sensibles refusés)
@@ -108,10 +110,12 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   │   ├── files_archives_create .... [v2] paths, archive, format : Copie des fichiers ou dossiers dans une archive compressée sur le compte ; n'écrase jamais une archive existante
 │   │   ├── files_archives_extract ... [v2] archive, to_folder, overwrite : Extrait une archive dans un dossier ; refuse d'écraser des fichiers existants sauf confirmation
 │   │   └── files_archives_download ... [idée] paths, format : Crée l'archive et l'enregistre sur cet ordinateur (dossier de téléchargement du fichier de paramétrage) ; à vérifier : téléchargement de fichiers binaires par l'API
-│   └── indexes
-│       ├── files_indexes_list ....... dir : Réglage de chaque sous-dossier : hérité, standard, détaillé ou désactivé
-│       ├── files_indexes_get ........ dir : Réglage d'un dossier
-│       └── files_indexes_set ........ [v2] dir, type : Change le réglage d'un dossier
+│   ├── indexes
+│   │   ├── files_indexes_list ....... dir : Réglage de chaque sous-dossier : hérité, standard, détaillé ou désactivé
+│   │   ├── files_indexes_get ........ dir : Réglage d'un dossier
+│   │   └── files_indexes_set ........ [v2] dir, type : Change le réglage d'un dossier
+│   ├── files_search ................. path, name, extension, content, max_depth, max_results, show_hidden : Recherche par nom (jokers * et ?), extension ou contenu, dans un dossier et ses sous-dossiers ; limites de profondeur, de résultats, de fichiers lus et de temps ; fichiers bloqués jamais listés ni lus
+│   └── files_compare ................ path_a, path_b, context : Différences entre deux fichiers texte (format diff unifié) ; fichiers sensibles refusés
 ├── ftp
 │   ├── accounts
 │   │   ├── ftp_accounts_list ........ Comptes FTP : identifiant, dossier, espace utilisé, quota, type ; serveur et port de connexion
@@ -163,7 +167,8 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── git_repositories_delete ...... [v2] repository, confirm : Retire le dépôt de la gestion cPanel (les fichiers restent)
 │   └── deployments
 │       ├── git_deployments_list ..... [v2] repository : Historique des déploiements : date, état, journal
-│       └── git_deployments_run ...... [v2] repository, confirm : Lance le déploiement décrit par .cpanel.yml
+│       ├── git_deployments_run ...... [v2] repository, confirm : Lance le déploiement décrit par .cpanel.yml
+│       └── git_deployments_rollback ... [v2] repository, target : Revient au déploiement précédent d'un dépôt (commit déployé avant) ou, à défaut, restaure le dossier depuis une sauvegarde ; uniquement si un état restaurable existe ; instantané website_snapshot_take avant, comparaison après. Confirmation demandée à l'utilisateur dans son client.
 ├── email
 │   ├── accounts
 │   │   ├── email_accounts_list ...... domain : Adresses e-mail : espace utilisé, quota, suspension (les redirections sont dans email_forwarders_list)
@@ -313,10 +318,11 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 ├── backups
 │   ├── backups_list ................. Sauvegardes du compte disponibles
 │   ├── backups_create ............... [v2] notify_email : Crée une sauvegarde complète du compte dans le dossier personnel (peut prendre du temps et de la place)
-│   └── restore
-│       ├── backups_restore_list ..... path : Contenu d'un dossier dans les sauvegardes, avant de restaurer
-│       ├── backups_restore_find ..... path : Sauvegardes qui contiennent un fichier ou un dossier : date, taille, identifiant
-│       └── backups_restore_file ..... [v2] path, backup_id, overwrite : Restaure un fichier ou un dossier depuis une sauvegarde ; sans écrasement par défaut (la version actuelle est d'abord copiée dans la corbeille). Confirmation demandée à l'utilisateur dans son client.
+│   ├── restore
+│   │   ├── backups_restore_list ..... path : Contenu d'un dossier dans les sauvegardes, avant de restaurer
+│   │   ├── backups_restore_find ..... path : Sauvegardes qui contiennent un fichier ou un dossier : date, taille, identifiant
+│   │   └── backups_restore_file ..... [v2] path, backup_id, overwrite : Restaure un fichier ou un dossier depuis une sauvegarde ; sans écrasement par défaut (la version actuelle est d'abord copiée dans la corbeille). Confirmation demandée à l'utilisateur dans son client.
+│   └── backups_integrity_get ........ max_age_days : Contrôle des sauvegardes sans restauration : présence, date de la plus récente, archives du dossier personnel et leur taille (archive vide signalée). Vérification des métadonnées, pas un test de restauration
 ├── api
 │   └── api_search ................... query, limit : Cherche dans la documentation officielle de l'API cPanel (mots anglais ou français) et renvoie le lien direct de chaque page trouvée
 ├── logs
@@ -324,7 +330,8 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── logs_archives_list ........... Archives mensuelles des journaux d'accès gardées dans le compte, avec leur taille
 │   ├── logs_settings_get ............ Archivage mensuel des journaux activé ou non, suppression des anciennes archives
 │   ├── logs_settings_set ............ [v2] archive, prune : Change ces réglages
-│   └── logs_phperrors_list .......... domain : Fichiers error_log de PHP d'un site, avec taille et date (lecture avec files_read)
+│   ├── logs_phperrors_list .......... domain : Fichiers error_log de PHP d'un site, avec taille et date (lecture avec files_read)
+│   └── logs_access_analyze .......... domain, max_lines, keep_query : Analyse des dernières lignes du journal d'accès : codes HTTP, pages les plus demandées, erreurs, robots et navigateurs, trafic par heure, attaques (wp-login, xmlrpc, recherche de .env/.git, injection SQL). Adresses IP anonymisées et paramètres d'adresse retirés par défaut (données personnelles, RGPD) ; lignes brutes jamais renvoyées
 ├── nodejs                        (applications Passenger (« Setup Node.js App ») ; à vérifier : le sélecteur CloudLinux d'o2switch peut ne pas les lister)
 │   ├── nodejs_apps_list ............. Applications : nom, dossier, domaine et adresse, mode, état ; variables d'environnement par nom seulement (jamais les valeurs)
 │   ├── nodejs_apps_restart .......... [v2] name : Redémarre une application
@@ -347,19 +354,44 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── hotlink
 │   │   ├── security_hotlink_get ..... Activée ou non, sites autorisés, extensions protégées, redirection
 │   │   └── security_hotlink_set ..... [v2] enabled, allowed_urls, extensions, redirect_url : Active, règle ou retire la protection
-│   └── modsecurity
-│       ├── security_modsecurity_list ... ModSecurity activé ou non pour chaque domaine
-│       └── security_modsecurity_set ... [v2] domains, enabled : Active ou désactive ModSecurity pour des domaines ; la désactivation est confirmée par l'utilisateur dans son client.
+│   ├── modsecurity
+│   │   ├── security_modsecurity_list ... ModSecurity activé ou non pour chaque domaine
+│   │   └── security_modsecurity_set ... [v2] domains, enabled : Active ou désactive ModSecurity pour des domaines ; la désactivation est confirmée par l'utilisateur dans son client.
+│   ├── security_permissions_list .... path, max_depth : Droits dangereux : modifiable par tous (777, 666…), fichiers au-delà de 644, dossiers au-delà de 755, fichiers de configuration lisibles par tous ; aucun contenu lu
+│   └── security_headers_get ......... url : En-têtes de sécurité d'une page : HSTS, CSP, X-Content-Type-Options, protection contre l'intégration, Referrer-Policy, Permissions-Policy, versions de logiciels révélées ; note de A à F. Seuls les domaines du compte sont contactés (jamais d'adresse interne).
 ├── audit                         (résumé en lecture seule des autres outils)
 │   └── audit_security_get ........... Risques classés par gravité : certificats expirés ou proches, AutoSSL, MySQL distant ouvert à tous, ModSecurity désactivé, PHP en fin de vie, FTP anonyme, SPF/DKIM, liste des fichiers visible, dernière connexion. Une vérification impossible est signalée sans bloquer les autres
-└── contacts                      (CardDAV, mêmes identifiants que la boîte)
-    ├── contacts_settings_get ........ Adresses CalDAV et CardDAV pour connecter un téléphone ou un logiciel de messagerie, carnet partagé activé ou non (aucun mot de passe affiché)
-    ├── contacts_books_list .......... [v2] address : Carnets d'adresses d'une boîte
-    ├── contacts_list ................ [v2] address, book, search, count : Contacts d'un carnet, avec recherche
-    ├── contacts_get ................. [v2] address, id : Fiche complète d'un contact
-    ├── contacts_create .............. [v2] address, name, email, phone, note : Ajoute un contact
-    ├── contacts_modify .............. [v2] address, id, fields : Modifie un contact
-    └── contacts_delete .............. [v2] address, id : Supprime un contact. Confirmation demandée à l'utilisateur dans son client.
+├── contacts                      (CardDAV, mêmes identifiants que la boîte)
+│   ├── contacts_settings_get ........ Adresses CalDAV et CardDAV pour connecter un téléphone ou un logiciel de messagerie, carnet partagé activé ou non (aucun mot de passe affiché)
+│   ├── contacts_books_list .......... [v2] address : Carnets d'adresses d'une boîte
+│   ├── contacts_list ................ [v2] address, book, search, count : Contacts d'un carnet, avec recherche
+│   ├── contacts_get ................. [v2] address, id : Fiche complète d'un contact
+│   ├── contacts_create .............. [v2] address, name, email, phone, note : Ajoute un contact
+│   ├── contacts_modify .............. [v2] address, id, fields : Modifie un contact
+│   └── contacts_delete .............. [v2] address, id : Supprime un contact. Confirmation demandée à l'utilisateur dans son client.
+├── website
+│   ├── website_structure_get ........ domain : Organisation d'un site : dossier, point d'entrée, CMS ou framework probable avec preuves (WordPress, Joomla, Drupal, PrestaShop, Laravel, Symfony, Node.js…), dépendances de composer.json / package.json, .htaccess, application Node.js ; fichiers sensibles non lus
+│   ├── website_snapshot_take ........ domains, label : Instantané avant un changement : code HTTP, adresse finale, titre, taille et empreinte de la page, erreurs, version PHP ; gardé sur le serveur MCP (50 au plus), pas dans cPanel. Seuls les domaines du compte sont contactés (jamais d'adresse interne).
+│   └── website_snapshot_compare ..... before, after : Compare avec un instantané et liste les régressions : site en panne ou en erreur, code changé, redirection changée, titre, taille, nouvelles erreurs, version PHP
+├── wordpress
+│   ├── wordpress_sites_list ......... Installations trouvées, version de WordPress, version PHP du site, points à vérifier : readme.html, xmlrpc.php, debug.log laissé dans wp-content, uploads modifiable par tous
+│   ├── wordpress_plugins_list ....... path : Extensions : dossier, nom, version, versions PHP et WordPress requises (lues dans l'en-tête des fichiers) ; activée ou non est dans la base, non lue
+│   └── wordpress_themes_list ........ path : Thèmes : dossier, nom, version, thème parent, version PHP requise (en-tête de style.css)
+├── http                          (domaines du compte seulement, adresses publiques vérifiées à la connexion, redirections revérifiées, 10 s et 512 Ko au plus)
+│   ├── http_sites_check ............. domains : Les sites répondent-ils ? Page d'accueil de chaque domaine : code HTTP, redirections, temps de réponse, problème de certificat ; une redirection qui quitte le compte est signalée, pas suivie
+│   └── http_url_get ................. url, method, expect_status, expect_text : Teste une adresse : code, redirections, temps, taille, titre, en-têtes (valeurs des cookies masquées), certificat, texte ou code attendu présent ou non
+├── diagnostics
+│   ├── diagnostics_scan ............. include_http : Bilan complet en un appel : audit de sécurité, disque, erreurs récentes par site, sauvegardes, réponse de chaque site ; anomalies classées par gravité avec preuve et action conseillée ; une partie impossible est signalée
+│   ├── diagnostics_site_get ......... domain : Pourquoi un site ne marche pas : croise réponse HTTP, certificat, DNS (pointe-t-il vers ce serveur ?), dossier et page d'accueil, version PHP, erreurs récentes ; causes probables avec preuves et certitude (hypothèses à vérifier). Seuls les domaines du compte sont contactés (jamais d'adresse interne).
+│   ├── diagnostics_performance_get ... domain, samples : Pourquoi un site est lent : mesures répétées (premier octet, temps total, taille), compression et cache, ressources du compte, erreurs de mémoire ou de temps ; observations et hypothèses (corrélation, pas causalité). Seuls les domaines du compte sont contactés (jamais d'adresse interne).
+│   ├── diagnostics_dependencies_get ... Carte du compte : sites, dossiers partagés ou non, versions PHP, applications Node.js, dépôts Git, bases de données ; le lien site → base est seulement deviné par le nom et marqué incertain (fichiers de configuration non lus)
+│   └── diagnostics_impact_get ....... [v2] tool, arguments : Avant une action v2 : ressources touchées, état avant et après prévu, risques, prérequis, retour arrière possible ou non ; estimation, pas une garantie
+├── monitoring                    (à la demande (pas de processus permanent) ; une tâche planifiée de l'assistant peut l'appeler régulièrement)
+│   ├── monitoring_status_get ........ État de santé résumé (ok, avertissement, problème), nombre d'anomalies par gravité, les 5 plus importantes, heure de la mesure
+│   ├── monitoring_disk_get .......... warn_percent : Espace disque par rapport à un seuil, et ce qui prend le plus de place
+│   └── monitoring_errors_get ........ domains, max_lines : Erreurs récentes par site : nombre par type (PHP fatal, avertissements, fichiers manquants, accès refusé, ModSecurity, limites…), messages les plus fréquents, évolution sur 24 h
+└── history                       (rempli par les actions v2, sans aucun secret)
+    └── history_changes_list ......... [v2] since, tool : Actions réalisées : date, outil, cible, résultat, qui a confirmé ; mots de passe et jetons jamais enregistrés
 ```
 
 | Outil | API cPanel / protocole |
@@ -398,6 +430,11 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 | `logs_archives_list`, `logs_settings_get`, `logs_phperrors_list` | `LogManager::list_archives`, `get_settings`, `list_error_logs` |
 | `backups_restore_list`, `backups_restore_find` | `Restore::directory_listing`, `Restore::query_file_info` |
 | `nodejs_apps_list` | `PassengerApps::list_applications` |
+| `files_search`, `files_compare`, `security_permissions_list`, `website_structure_get`, `wordpress_*` | `Fileman::list_files`, `Fileman::get_file_content` (deny list applied) |
+| `backups_integrity_get` | `Backup::list_backups`, `Restore::directory_listing`, `Fileman::list_files` |
+| `http_sites_check`, `http_url_get`, `security_headers_get`, `ssl_tls_get` | direct HTTPS/TLS connection from the server to the account's own domains (see Security) |
+| `diagnostics_*`, `monitoring_*`, `website_snapshot_*` | combination of the tools above, `Stats::get_site_errors`, `ResourceUsage::get_usages`, `PassengerApps`, `VersionControl` |
+| `logs_access_analyze` | `Fileman::get_file_content` on `access-logs/<domain>` (8 MB max) |
 | `audit_security_get` | combinaison des appels ci-dessus (plus `SSL`, `Mysql::get_host_notes`, `LangPHP`, `Ftp::allows_anonymous_ftp`) |
 
 ## Connecter le serveur, étape par étape
@@ -700,6 +737,8 @@ La détection a lieu une fois au démarrage : redémarrez le serveur après un c
 
 ## Sécurité
 
+- **Contrôles HTTP** (`http_*`, `security_headers_get`, `ssl_tls_get`, `diagnostics_site_get`, `diagnostics_performance_get`, `website_snapshot_*`) : le serveur ne contacte que les domaines du compte (et leur `www.`), en http/https sur les ports 80/443, jamais une adresse IP ; chaque adresse est vérifiée **au moment de la connexion** et les plages privées, locales, link-local (métadonnées cloud), NAT d'opérateur et réservées sont refusées : un assistant manipulé ne peut pas se servir du serveur pour atteindre des machines internes (SSRF, DNS rebinding). Les redirections sont revérifiées à chaque étape (5 au plus) et une redirection qui quitte le compte n'est pas suivie. Délai de 10 s, 512 Ko lus, nombre de requêtes limité par appel ; valeurs des cookies masquées et aucune donnée envoyée hormis une requête simple.
+- **Journaux d'accès** (`logs_access_analyze`) : les adresses IP des visiteurs sont des données personnelles (RGPD). Elles sont anonymisées (dernière partie retirée) avant d'arriver à l'IA, les paramètres d'adresse sont retirés par défaut, et les lignes brutes ne sont jamais renvoyées.
 - Le contenu des e-mails n'est pas fiable : un message peut contenir du texte écrit pour manipuler une IA. Les résultats des outils le signalent ; vérifiez ce que l'assistant propose avant d'agir.
 - Les boîtes sont ouvertes avec IMAP `EXAMINE` (lecture seule) : aucun changement d'indicateur, aucun déplacement, aucune suppression.
 - Utilisez un jeton dédié avec une date d'expiration, et révoquez-le quand vous n'utilisez plus le serveur.

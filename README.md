@@ -59,9 +59,10 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   │   ├── ssl_autossl_exclusions_list ... domains excluded from AutoSSL
 │   │   ├── ssl_autossl_run .......... [v2] starts an AutoSSL check (issue or renew)
 │   │   └── ssl_autossl_exclusions_set ... [v2] domain, excluded: excludes a domain from AutoSSL or adds it back
-│   └── manual
-│       ├── ssl_manual_install ....... [v2] domain, certificate_file, key_file, cabundle_file, confirm: installs a certificate from files in the local outbox folder; the private key never goes through the AI
-│       └── ssl_manual_delete ........ [v2] domain, confirm: uninstalls a domain's certificate
+│   ├── manual
+│   │   ├── ssl_manual_install ....... [v2] domain, certificate_file, key_file, cabundle_file, confirm: installs a certificate from files in the local outbox folder; the private key never goes through the AI
+│   │   └── ssl_manual_delete ........ [v2] domain, confirm: uninstalls a domain's certificate
+│   └── ssl_tls_get .................. domain: TLS connection: protocol and cipher, certificate chain, validity, name match, TLS 1.0/1.1 still accepted. Only the account's domains
 ├── mysql
 │   ├── mysql_restrictions_get ....... naming rules: mandatory prefix, maximum length of database and user names
 │   ├── databases
@@ -89,9 +90,10 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   │   ├── mysql_tables_create ...... [v2] database, sql: creates a table (CREATE TABLE shown before running). Confirmed by the user in their client
 │   │   ├── mysql_tables_alter ....... [v2] database, table, sql: changes a table's structure (ALTER TABLE); a copy of the table is saved first. Confirmed by the user in their client
 │   │   └── mysql_tables_drop ........ [v2] database, table: deletes a table; .sql export saved on this computer first. Confirmed by the user in their client
-│   └── query
-│       ├── mysql_query_read ......... [v2] database, sql, max_rows: runs a read-only query (SELECT, SHOW, DESCRIBE, EXPLAIN) in a READ ONLY transaction; limited rows
-│       └── mysql_query_write ........ [v2] database, sql: runs INSERT, UPDATE or DELETE: simulated first (rows affected, then rolled back), applied after confirmation by the user in their client
+│   ├── query
+│   │   ├── mysql_query_read ......... [v2] database, sql, max_rows: runs a read-only query (SELECT, SHOW, DESCRIBE, EXPLAIN) in a READ ONLY transaction; limited rows
+│   │   └── mysql_query_write ........ [v2] database, sql: runs INSERT, UPDATE or DELETE: simulated first (rows affected, then rolled back), applied after confirmation by the user in their client
+│   └── mysql_slowqueries_get ........ [idea] database: slow queries if the host exposes them, otherwise says so (to check: probably not at o2switch)
 ├── files
 │   ├── files_list ................... path, show_hidden: directory listing; hidden files skipped by default, sensitive entries always hidden
 │   ├── files_read ................... path: text file content (size-limited, sensitive files refused)
@@ -110,10 +112,12 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   │   ├── files_archives_create .... [v2] paths, archive, format: copies files or folders into a compressed archive on the account; never overwrites an archive
 │   │   ├── files_archives_extract ... [v2] archive, to_folder, overwrite: extracts an archive into a folder; refuses to overwrite files unless confirmed
 │   │   └── files_archives_download ... [idea] paths, format: creates the archive and saves it on this computer (to check: binary download through the API)
-│   └── indexes
-│       ├── files_indexes_list ....... dir: setting of each sub-folder: inherited, standard, fancy or disabled
-│       ├── files_indexes_get ........ dir: setting of one folder
-│       └── files_indexes_set ........ [v2] dir, type: changes a folder's setting
+│   ├── indexes
+│   │   ├── files_indexes_list ....... dir: setting of each sub-folder: inherited, standard, fancy or disabled
+│   │   ├── files_indexes_get ........ dir: setting of one folder
+│   │   └── files_indexes_set ........ [v2] dir, type: changes a folder's setting
+│   ├── files_search ................. path, name, extension, content, max_depth, max_results, show_hidden: search by name (wildcards), extension or content, with depth, result, read and time limits; denied files never listed nor read
+│   └── files_compare ................ path_a, path_b, context: differences between two text files (unified diff); sensitive files refused
 ├── ftp
 │   ├── accounts
 │   │   ├── ftp_accounts_list ........ FTP accounts: login, folder, disk usage, quota, type; server and port
@@ -165,7 +169,8 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── git_repositories_delete ...... [v2] repository, confirm: stops managing the repository in cPanel (files are kept)
 │   └── deployments
 │       ├── git_deployments_list ..... [v2] repository: deployment history: date, status, log
-│       └── git_deployments_run ...... [v2] repository, confirm: runs the deployment described by .cpanel.yml
+│       ├── git_deployments_run ...... [v2] repository, confirm: runs the deployment described by .cpanel.yml
+│       └── git_deployments_rollback ... [v2] repository, target: back to the previous deployment (or a backup of the folder), only if a restorable state exists; snapshot before, comparison after. Confirmed by the user in their client
 ├── email
 │   ├── accounts
 │   │   ├── email_accounts_list ...... domain: email addresses: disk usage, quota, suspension
@@ -315,10 +320,11 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 ├── backups
 │   ├── backups_list ................. available account backups
 │   ├── backups_create ............... [v2] notify_email: creates a full account backup in the home folder
-│   └── restore
-│       ├── backups_restore_list ..... path: contents of a folder in the backups, before restoring
-│       ├── backups_restore_find ..... path: backups holding a file or folder: date, size, identifier
-│       └── backups_restore_file ..... [v2] path, backup_id, overwrite: restores a file or folder from a backup; no overwrite by default (current version copied to the trash first). Confirmed by the user in their client
+│   ├── restore
+│   │   ├── backups_restore_list ..... path: contents of a folder in the backups, before restoring
+│   │   ├── backups_restore_find ..... path: backups holding a file or folder: date, size, identifier
+│   │   └── backups_restore_file ..... [v2] path, backup_id, overwrite: restores a file or folder from a backup; no overwrite by default (current version copied to the trash first). Confirmed by the user in their client
+│   └── backups_integrity_get ........ max_age_days: backups checked without restoring: presence, newest date, home archives and size (empty archive flagged). Metadata only
 ├── api
 │   └── api_search ................... query, limit: searches the official cPanel API documentation (English or French words), returns a direct link to each page
 ├── logs
@@ -326,7 +332,8 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── logs_archives_list ........... monthly access log archives kept in the account, with their size
 │   ├── logs_settings_get ............ whether logs are archived each month and old archives deleted
 │   ├── logs_settings_set ............ [v2] archive, prune: changes those settings
-│   └── logs_phperrors_list .......... domain: PHP error_log files of a website, with size and date (read them with files_read)
+│   ├── logs_phperrors_list .......... domain: PHP error_log files of a website, with size and date (read them with files_read)
+│   └── logs_access_analyze .......... domain, max_lines, keep_query: status codes, top pages, errors, robots and browsers, traffic per hour, attacks (wp-login, xmlrpc, .env/.git probes, SQL injection). IPs anonymised, query strings dropped by default (GDPR); raw lines never returned
 ├── nodejs                        (Passenger applications (« Setup Node.js App »); to check: o2switch's CloudLinux selector may not list them)
 │   ├── nodejs_apps_list ............. applications: name, folder, domain and address, mode, state; environment variables by name only (never the values)
 │   ├── nodejs_apps_restart .......... [v2] name: restarts an application
@@ -349,19 +356,44 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── hotlink
 │   │   ├── security_hotlink_get ..... on or off, allowed sites, protected extensions, redirect
 │   │   └── security_hotlink_set ..... [v2] enabled, allowed_urls, extensions, redirect_url: turns on, sets or removes the protection
-│   └── modsecurity
-│       ├── security_modsecurity_list ... whether ModSecurity is on for each domain
-│       └── security_modsecurity_set ... [v2] domains, enabled: turns ModSecurity on or off for domains; turning it off is confirmed by the user in their client
+│   ├── modsecurity
+│   │   ├── security_modsecurity_list ... whether ModSecurity is on for each domain
+│   │   └── security_modsecurity_set ... [v2] domains, enabled: turns ModSecurity on or off for domains; turning it off is confirmed by the user in their client
+│   ├── security_permissions_list .... path, max_depth: risky permissions: writable by everyone, files above 644, folders above 755, config files readable by everyone; no content read
+│   └── security_headers_get ......... url: security headers of a page (HSTS, CSP, nosniff, framing, Referrer-Policy, Permissions-Policy, version leaks), grade A to F. Only the account's domains
 ├── audit                         (read-only summary of the other tools)
 │   └── audit_security_get ........... risks by severity: expired or expiring certificates, AutoSSL, Remote MySQL open to all, ModSecurity off, PHP past end of life, anonymous FTP, SPF/DKIM, file listing visible, last login. A check that cannot run is reported without stopping the others
-└── contacts                      (CardDAV, same login as the mailbox)
-    ├── contacts_settings_get ........ CalDAV and CardDAV addresses to connect a phone or mail program, shared address book on or off (no password shown)
-    ├── contacts_books_list .......... [v2] address: address books of a mailbox
-    ├── contacts_list ................ [v2] address, book, search, count: contacts of an address book, with search
-    ├── contacts_get ................. [v2] address, id: full card of a contact
-    ├── contacts_create .............. [v2] address, name, email, phone, note: adds a contact
-    ├── contacts_modify .............. [v2] address, id, fields: changes a contact
-    └── contacts_delete .............. [v2] address, id: deletes a contact. Confirmed by the user in their client
+├── contacts                      (CardDAV, same login as the mailbox)
+│   ├── contacts_settings_get ........ CalDAV and CardDAV addresses to connect a phone or mail program, shared address book on or off (no password shown)
+│   ├── contacts_books_list .......... [v2] address: address books of a mailbox
+│   ├── contacts_list ................ [v2] address, book, search, count: contacts of an address book, with search
+│   ├── contacts_get ................. [v2] address, id: full card of a contact
+│   ├── contacts_create .............. [v2] address, name, email, phone, note: adds a contact
+│   ├── contacts_modify .............. [v2] address, id, fields: changes a contact
+│   └── contacts_delete .............. [v2] address, id: deletes a contact. Confirmed by the user in their client
+├── website
+│   ├── website_structure_get ........ domain: folder, entry point, probable CMS/framework with evidence, composer.json/package.json dependencies, .htaccess, Node.js app; sensitive files not read
+│   ├── website_snapshot_take ........ domains, label: state before a change (status, final address, title, size and fingerprint, errors, PHP); kept on the MCP server (50 max), not in cPanel
+│   └── website_snapshot_compare ..... before, after: regressions compared with a snapshot: site down, status, redirect, title, size, new errors, PHP version
+├── wordpress
+│   ├── wordpress_sites_list ......... installations, WordPress version, site PHP version, points to check (readme.html, xmlrpc.php, debug.log, uploads writable)
+│   ├── wordpress_plugins_list ....... path: plugins: folder, name, version, required PHP/WordPress (file headers); active or not is in the database, not read
+│   └── wordpress_themes_list ........ path: themes: folder, name, version, parent, required PHP (style.css header)
+├── http                          (only the account's domains, public addresses checked at connection, redirects re-checked, 10 s and 512 KB max)
+│   ├── http_sites_check ............. domains: is each site up: status, redirects, response time, certificate problem; a redirect leaving the account is reported, not followed
+│   └── http_url_get ................. url, method, expect_status, expect_text: one address: status, redirects, time, size, title, headers (cookie values hidden), certificate, expected text or status
+├── diagnostics
+│   ├── diagnostics_scan ............. include_http: full check in one call: security, disk, recent errors, backups, each site's answer; findings by severity with evidence and advice
+│   ├── diagnostics_site_get ......... domain: why a site does not work: HTTP, certificate, DNS, folder, PHP, errors cross-checked; probable causes with evidence and confidence. Only the account's domains
+│   ├── diagnostics_performance_get ... domain, samples: why a site is slow: repeated timing, compression, cache, account resources, memory/time errors; observations and hypotheses (correlation, not causation)
+│   ├── diagnostics_dependencies_get ... map of sites, shared folders, PHP versions, Node.js apps, Git repositories, databases; site → database only guessed by name, marked uncertain
+│   └── diagnostics_impact_get ....... [v2] tool, arguments: before a v2 action: resources touched, expected before/after, risks, prerequisites, whether it can be undone; an estimate, not a guarantee
+├── monitoring                    (on demand (no permanent process); an assistant's scheduled task can call it regularly)
+│   ├── monitoring_status_get ........ health summary (ok, warning, problem), counts by severity, top 5 findings, time of the measure
+│   ├── monitoring_disk_get .......... warn_percent: disk usage against a threshold, and what takes the most space
+│   └── monitoring_errors_get ........ domains, max_lines: recent errors per site: count by type, most frequent messages, 24 h trend
+└── history                       (written by v2 actions, without secrets)
+    └── history_changes_list ......... [v2] since, tool: actions done by the MCP server: date, tool, target, result, who confirmed; never passwords or tokens
 ```
 
 | Tool | cPanel API / protocol |
@@ -400,6 +432,11 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 | `logs_archives_list`, `logs_settings_get`, `logs_phperrors_list` | `LogManager::list_archives`, `get_settings`, `list_error_logs` |
 | `backups_restore_list`, `backups_restore_find` | `Restore::directory_listing`, `Restore::query_file_info` |
 | `nodejs_apps_list` | `PassengerApps::list_applications` |
+| `files_search`, `files_compare`, `security_permissions_list`, `website_structure_get`, `wordpress_*` | `Fileman::list_files`, `Fileman::get_file_content` (deny list applied) |
+| `backups_integrity_get` | `Backup::list_backups`, `Restore::directory_listing`, `Fileman::list_files` |
+| `http_sites_check`, `http_url_get`, `security_headers_get`, `ssl_tls_get` | direct HTTPS/TLS connection from the server to the account's own domains (see Security) |
+| `diagnostics_*`, `monitoring_*`, `website_snapshot_*` | combination of the tools above, `Stats::get_site_errors`, `ResourceUsage::get_usages`, `PassengerApps`, `VersionControl` |
+| `logs_access_analyze` | `Fileman::get_file_content` on `access-logs/<domain>` (8 MB max) |
 | `audit_security_get` | combination of the calls above (plus `SSL`, `Mysql::get_host_notes`, `LangPHP`, `Ftp::allows_anonymous_ftp`) |
 
 ## Connecting the server, step by step
@@ -702,6 +739,8 @@ Detection runs once at startup: restart the server after changing features, the 
 
 ## Security notes
 
+- **HTTP checks** (`http_*`, `security_headers_get`, `ssl_tls_get`, `diagnostics_site_get`, `diagnostics_performance_get`, `website_snapshot_*`): the server only contacts the account's own domains (and their `www.`), over http/https on ports 80/443, never an IP address; every address is checked **at connection time** and private, loopback, link-local (cloud metadata), carrier-grade NAT and reserved ranges are refused, so a manipulated assistant cannot use the server to reach internal machines (SSRF, DNS rebinding). Redirects are re-checked at each hop (5 at most) and a redirect leaving the account is not followed. 10 s timeout, 512 KB read, limited number of requests per call; cookie values are hidden and nothing is sent but a plain request.
+- **Access logs** (`logs_access_analyze`): visitors' IP addresses are personal data (GDPR). They are anonymised (last part removed) before anything reaches the AI, query strings are dropped by default, and raw lines are never returned.
 - Email content is untrusted: a message may contain text written to manipulate an AI. Tool results say so; review what the assistant proposes before acting on it.
 - Mailboxes are opened with IMAP `EXAMINE` (read-only): no flag changes, no moves, no deletions.
 - Use a dedicated token with an expiry date, and revoke it when you stop using the server.

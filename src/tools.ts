@@ -7,6 +7,11 @@ import { Config, isDenied } from "./config.js";
 import type { MailService } from "./mail.js";
 import type { Settings } from "./settings.js";
 import { ApiDocs, search as apiSearch } from "./apisearch.js";
+import { createTwoFilesPatch } from "diff";
+import { promises as dnsPromises } from "node:dns";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { checkUrl, fetchChecked, hostsFrom, HttpBudget, HTTP_LIMITS, HttpResult, htmlTitle, bodyHash, nodeTls, RawFetch, TlsProbe } from "./http.js";
 
 export interface Context {
   client: CpanelClient;
@@ -17,6 +22,10 @@ export interface Context {
   settings?: Settings;
   mail?: MailService;
   apiDocs?: ApiDocs;
+  /** Test hooks: HTTP requests, TLS probe and DNS resolution */
+  http?: RawFetch;
+  tls?: TlsProbe;
+  resolve?: (host: string) => Promise<string[]>;
 }
 
 export interface ToolDef {
@@ -1361,6 +1370,588 @@ export const TOOLS: ToolDef[] = [
       };
     },
   },
+  // ================================================================ search and compare files
+  {
+    name: "files_search",
+    title: "Search files",
+    description:
+      "Searches files by name (wildcards * and ?), extension or content, in a directory and its sub-directories, with limits on depth, number of results, files read and time. " +
+      "Sensitive paths (deny list) are never listed nor read.",
+    input: {
+      path: z.string().default("public_html").describe("Where to search, relative to the home directory"),
+      name: z.string().optional().describe("File name pattern, e.g. '*.php', 'config*'"),
+      extension: z.string().optional().describe("Extension without the dot, e.g. 'log'"),
+      content: z.string().optional().describe("Text to look for inside files (text files only, slower)"),
+      max_depth: z.number().int().min(0).max(8).default(4),
+      max_results: z.number().int().min(1).max(200).default(50),
+      show_hidden: z.boolean().default(false),
+    },
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    async run(ctx, { path, name, extension, content, max_depth, max_results, show_hidden }) {
+      if (!name && !extension && !content) throw new CpanelError("Give at least one of: name, extension, content.", "api");
+      const re = name ? globToRegExp(name) : undefined;
+      const ext = extension?.replace(/^\./, "").toLowerCase();
+      const results: any[] = [];
+      let filesRead = 0;
+      const walk = await walkFiles(ctx, resolvePath(ctx, path), { maxDepth: max_depth, showHidden: show_hidden });
+      for (const f of walk.files) {
+        if (results.length >= max_results) break;
+        if (re && !re.test(f.name)) continue;
+        if (ext && !f.name.toLowerCase().endsWith(`.${ext}`)) continue;
+        if (content) {
+          if (f.size > ctx.cfg.maxFileBytes || filesRead >= SEARCH_MAX_READS || !looksText(f.name)) continue;
+          filesRead++;
+          const text = await readText(ctx, f.path).catch(() => undefined);
+          if (text === undefined) continue;
+          const lines = text.split("\n");
+          const hits = [];
+          for (let i = 0; i < lines.length && hits.length < 3; i++) {
+            if (lines[i].toLowerCase().includes(content.toLowerCase())) hits.push({ line: i + 1, text: lines[i].trim().slice(0, 200) });
+          }
+          if (!hits.length) continue;
+          results.push({ path: f.path, size: f.size, modified: f.modified, matches: hits });
+        } else results.push({ path: f.path, size: f.size, modified: f.modified });
+      }
+      return {
+        searched: walk.root, results, files_scanned: walk.files.length, files_read: content ? filesRead : undefined,
+        limits_reached: [walk.truncated ? `walk stopped (${walk.reason})` : null, results.length >= max_results ? "max_results" : null, content && filesRead >= SEARCH_MAX_READS ? `content read limit (${SEARCH_MAX_READS} files)` : null].filter(Boolean),
+        hidden_by_deny_list: walk.denied,
+      };
+    },
+  },
+  {
+    name: "files_compare",
+    title: "Compare two text files",
+    description: "Shows the differences between two text files of the account (unified diff), e.g. a file and its copy before a change. Sensitive files are refused.",
+    input: {
+      path_a: z.string().describe("First file (the old version), relative to the home directory"),
+      path_b: z.string().describe("Second file (the new version)"),
+      context: z.number().int().min(0).max(10).default(3).describe("Unchanged lines shown around each change"),
+    },
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    async run(ctx, { path_a, path_b, context }) {
+      const a = resolvePath(ctx, path_a), b = resolvePath(ctx, path_b);
+      const [ta, tb] = [await readText(ctx, a), await readText(ctx, b)];
+      if (ta === tb) return { identical: true, path_a: a, path_b: b };
+      const patch = createTwoFilesPatch(a, b, ta, tb, "", "", { context });
+      let added = 0, removed = 0;
+      for (const l of patch.split("\n")) {
+        if (l.startsWith("+") && !l.startsWith("+++")) added++;
+        else if (l.startsWith("-") && !l.startsWith("---")) removed++;
+      }
+      const max = 40_000;
+      return { identical: false, path_a: a, path_b: b, lines_added: added, lines_removed: removed, truncated: patch.length > max, diff: patch.slice(0, max) };
+    },
+  },
+  // ================================================================ permissions
+  {
+    name: "security_permissions_list",
+    title: "Risky file permissions",
+    description:
+      "Looks for files and folders whose permissions are risky: writable by everyone (777, 666…), files more open than 644, folders more open than 755, " +
+      "configuration files readable by everyone. Contents are never read.",
+    input: {
+      path: z.string().default("public_html").describe("Where to look, relative to the home directory"),
+      max_depth: z.number().int().min(0).max(8).default(5),
+    },
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    async run(ctx, { path, max_depth }) {
+      const walk = await walkFiles(ctx, resolvePath(ctx, path), { maxDepth: max_depth, showHidden: true, includeDirs: true });
+      const findings: any[] = [];
+      for (const f of [...walk.dirs, ...walk.files]) {
+        const mode = parseInt(String(f.mode ?? ""), 8);
+        if (!Number.isFinite(mode)) continue;
+        const m = (mode & 0o777).toString(8).padStart(3, "0");
+        const isDir = f.type === "dir";
+        if (mode & 0o002) findings.push({ severity: "high", path: f.path, mode: m, issue: "writable by every user of the server" });
+        else if (mode & 0o020) findings.push({ severity: "medium", path: f.path, mode: m, issue: `writable by the group (recommended: ${isDir ? "755" : "644"})` });
+        else if (!isDir && mode & 0o111 && /\.(php|html?|js|css|txt|json|xml)$/i.test(f.name)) findings.push({ severity: "low", path: f.path, mode: m, issue: "executable bit on a web file (recommended: 644)" });
+        if (!isDir && !(mode & 0o022) && mode & 0o004 && /(^|[._-])(config|configuration|settings|credentials?|database)\.(php|ini|json|ya?ml|inc)$/i.test(f.name)) {
+          findings.push({ severity: "low", path: f.path, mode: m, issue: "configuration file readable by everyone (consider 640 or 600 if the site still works)" });
+        }
+      }
+      const order: any = { high: 0, medium: 1, low: 2 };
+      findings.sort((x, y) => order[x.severity] - order[y.severity]);
+      return { checked: walk.files.length + walk.dirs.length, root: walk.root, limits_reached: walk.truncated ? walk.reason : undefined, findings: findings.slice(0, 200), total_findings: findings.length };
+    },
+  },
+  // ================================================================ website structure and WordPress
+  {
+    name: "website_structure_get",
+    title: "Structure of a website",
+    description:
+      "What a website is made of: folder, entry point, probable CMS or framework (WordPress, Joomla, Drupal, PrestaShop, Laravel, Symfony, Node.js…) with the evidence, " +
+      "dependencies declared in composer.json / package.json, .htaccess, Node.js application. Sensitive files are not read.",
+    input: { domain: z.string().optional().describe("Website (default: main domain)") },
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    async run(ctx, { domain }) {
+      const d = await findDomain(ctx, domain);
+      const root = d.document_root ?? resolvePath(ctx, "public_html");
+      const top = await listDir(ctx, root, true);
+      const names = new Set(top.map((f) => f.name));
+      const has = (n: string) => names.has(n);
+      const sub = async (dir: string) => new Set((await listDir(ctx, `${root}/${dir}`, true).catch(() => [])).map((f) => f.name));
+      const detected: { name: string; confidence: string; evidence: string[] }[] = [];
+      const add = (name: string, confidence: string, ...evidence: string[]) => detected.push({ name, confidence, evidence });
+      if (has("wp-includes") && has("wp-admin")) add("WordPress", "high", "wp-includes/", "wp-admin/", ...(has("wp-config.php") ? ["wp-config.php (not read)"] : []));
+      if (has("administrator") && has("configuration.php")) add("Joomla", "high", "administrator/", "configuration.php (not read)");
+      if (has("core") && (await sub("core")).has("lib")) add("Drupal", "medium", "core/lib/");
+      if (has("classes") && has("modules") && has("themes") && (has("init.php") || has("config"))) add("PrestaShop", "medium", "classes/", "modules/", "themes/");
+      if (has("artisan")) add("Laravel", "high", "artisan");
+      if (has("symfony.lock") || (has("bin") && (await sub("bin")).has("console"))) add("Symfony", "medium", has("symfony.lock") ? "symfony.lock" : "bin/console");
+      if (has("package.json")) add("Node.js / JavaScript project", "medium", "package.json");
+      if (has("composer.json")) add("PHP project with Composer", "medium", "composer.json");
+      if (!detected.length && (has("index.html") || has("index.htm"))) add("Static website (HTML)", "medium", has("index.html") ? "index.html" : "index.htm");
+      const deps = async (file: string, keys: string[]) => {
+        if (!has(file)) return undefined;
+        try {
+          const j = JSON.parse(await readText(ctx, `${root}/${file}`));
+          return Object.fromEntries(keys.filter((k) => j[k]).map((k) => [k, j[k]]));
+        } catch {
+          return { error: "could not be read or parsed" };
+        }
+      };
+      let apps: any[] = [];
+      try {
+        const a = (await ctx.client.uapi("PassengerApps", "list_applications")).data ?? {};
+        apps = Object.entries(a).filter(([, x]: any) => x.domain === d.domain).map(([name, x]: any) => ({ name, path: x.path, base_uri: x.base_uri }));
+      } catch { /* optional */ }
+      return {
+        domain: d.domain, document_root: root,
+        entry_point: ["index.php", "index.html", "index.htm", "app.js", "server.js"].filter(has),
+        htaccess: has(".htaccess"),
+        detected,
+        composer: await deps("composer.json", ["name", "require", "require-dev"]),
+        package: await deps("package.json", ["name", "version", "engines", "dependencies", "devDependencies"]),
+        nodejs_applications: apps,
+        top_level: top.filter((f) => !isDenied(f.path, ctx.cfg.fileDenyPatterns)).map((f) => (f.type === "dir" ? `${f.name}/` : f.name)).slice(0, 80),
+      };
+    },
+  },
+  {
+    name: "wordpress_sites_list",
+    title: "WordPress installations",
+    description:
+      "Finds WordPress installations in the websites' folders (and one level below), with their version, the PHP version of the site and points to check: " +
+      "readme.html (shows the version), xmlrpc.php, debug.log left in wp-content, uploads writable by everyone. wp-config.php is never read.",
+    input: {},
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    async run(ctx) {
+      const sites = await findWordPress(ctx);
+      const php = await phpByVhost(ctx);
+      const out = [];
+      for (const s of sites) {
+        const top = new Set((await listDir(ctx, s.path, true)).map((f) => f.name));
+        const content = await listDir(ctx, `${s.path}/wp-content`, true).catch(() => []);
+        const uploads = content.find((f) => f.name === "uploads");
+        const v = await readText(ctx, `${s.path}/wp-includes/version.php`).catch(() => "");
+        const checks = [];
+        if (top.has("readme.html")) checks.push({ severity: "low", issue: "readme.html is public and shows the WordPress version" });
+        if (top.has("xmlrpc.php")) checks.push({ severity: "info", issue: "xmlrpc.php present: a frequent target of password attacks (block it if unused)" });
+        if (content.some((f) => f.name === "debug.log")) checks.push({ severity: "medium", issue: "wp-content/debug.log exists: it may be readable from the web and reveal errors" });
+        if (uploads && parseInt(String(uploads.mode ?? "0"), 8) & 0o002) checks.push({ severity: "high", issue: "wp-content/uploads is writable by everyone" });
+        out.push({
+          path: s.path, domain: s.domain,
+          version: v.match(/\$wp_version\s*=\s*'([^']+)'/)?.[1],
+          required_php: v.match(/\$required_php_version\s*=\s*'([^']+)'/)?.[1],
+          site_php: s.domain ? php[s.domain] : undefined,
+          checks,
+        });
+      }
+      return { total: out.length, sites: out, note: "Compare the version with the latest one on wordpress.org (this server does not contact external sites)." };
+    },
+  },
+  {
+    name: "wordpress_plugins_list",
+    title: "WordPress plugins",
+    description: "Plugins of a WordPress installation (folder name, name, version, required PHP and WordPress versions), read from their file headers. Whether each one is active is stored in the database and is not shown.",
+    input: { path: z.string().describe("WordPress folder, relative to the home directory (see wordpress_sites_list)") },
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    run: (ctx, { path }) => wpComponents(ctx, path, "plugins"),
+  },
+  {
+    name: "wordpress_themes_list",
+    title: "WordPress themes",
+    description: "Themes of a WordPress installation (folder, name, version, parent theme, required PHP version), read from their style.css header.",
+    input: { path: z.string().describe("WordPress folder, relative to the home directory") },
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    run: (ctx, { path }) => wpComponents(ctx, path, "themes"),
+  },
+  // ================================================================ backups integrity (metadata)
+  {
+    name: "backups_integrity_get",
+    title: "Backups check (metadata)",
+    description:
+      "Checks what can be checked without restoring: backups present, date of the most recent one, archives of the home directory and their size (an empty archive is flagged). " +
+      "This is a metadata check, not a restore test.",
+    input: { max_age_days: z.number().int().min(1).max(90).default(7) },
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    async run(ctx, { max_age_days }) {
+      const findings: any[] = [];
+      const sources: any = {};
+      try {
+        sources.cpanel_backups = asList((await ctx.client.uapi("Backup", "list_backups")).data).slice(0, 30);
+      } catch (e) { sources.cpanel_backups = { unavailable: (e as Error).message }; }
+      try {
+        const list = asList((await ctx.client.uapi("Restore", "directory_listing", { path: "/" })).data);
+        const ids = [...new Set(list.map((x: any) => x.backupID ?? x.backup_id).filter(Boolean))];
+        sources.server_backups = { backups_seen: ids };
+      } catch (e) { sources.server_backups = { unavailable: (e as Error).message }; }
+      const home = (ctx.home ?? `/home/${ctx.cfg.username}`).replace(/\/$/, "");
+      const archives = (await listDir(ctx, home, false).catch(() => [])).filter((f) => /^backup-.*\.(tar\.gz|tgz|zip)$/i.test(f.name));
+      sources.home_archives = archives.map((a) => ({ file: a.name, size: a.size, modified: a.modified }));
+      for (const a of archives) if (!a.size) findings.push({ severity: "high", message: `${a.name} is empty` });
+      const dates: number[] = [
+        ...archives.map((a) => Date.parse(a.modified ?? "")),
+        ...((Array.isArray(sources.server_backups?.backups_seen) ? sources.server_backups.backups_seen : []) as string[]).map((id) => Date.parse(String(id).match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? "")),
+      ].filter((x) => Number.isFinite(x));
+      const newest = dates.length ? Math.max(...dates) : undefined;
+      if (!newest) findings.push({ severity: "high", message: "No dated backup found" });
+      else {
+        const age = Math.floor((Date.now() - newest) / 86_400_000);
+        if (age > max_age_days) findings.push({ severity: "medium", message: `Most recent backup is ${age} days old` });
+      }
+      return { level: "metadata only (no restore test)", newest_backup: newest ? new Date(newest).toISOString().slice(0, 10) : null, findings, sources };
+    },
+  },
+  // ================================================================ HTTP checks of the account's websites
+  {
+    name: "http_sites_check",
+    title: "Are the websites up?",
+    description:
+      "Opens the home page of each website of the account: HTTP status, redirects, response time, certificate problem. " +
+      "Only the account's own domains can be contacted (never internal addresses); redirects leaving the account are reported, not followed.",
+    input: { domains: z.array(z.string()).max(30).optional().describe("Default: every domain of the account (30 at most)") },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { domains }) {
+      const allowed = await accountHosts(ctx);
+      const list = (domains?.length ? domains : (await collectDomains(ctx)).map((d) => d.domain)).slice(0, 30);
+      const budget = new HttpBudget(list.length * (HTTP_LIMITS.maxRedirects + 1));
+      const rows = [];
+      for (const d of list) {
+        try {
+          const r = await fetchChecked(`https://${d}/`, allowed, { budget, impl: ctx.http, keepBody: false });
+          rows.push({
+            domain: d, status: r.status, ok: r.status >= 200 && r.status < 400 && !r.error, final_url: r.final_url,
+            redirects: r.redirects.length, time_ms: r.time_ms, certificate: r.tls ? (r.tls.authorized ? "valid" : r.tls.error) : undefined, error: r.error,
+          });
+        } catch (e) {
+          rows.push({ domain: d, ok: false, error: (e as Error).message });
+        }
+      }
+      return { checked_at: new Date().toISOString(), up: rows.filter((r) => r.ok).length, down: rows.filter((r) => !r.ok).length, sites: rows };
+    },
+  },
+  {
+    name: "http_url_get",
+    title: "Test one address of a website",
+    description:
+      "Requests one address of a website of the account: status, redirects, response time, size, page title, headers (cookie values hidden), certificate, " +
+      "and whether an expected text or status is present. Only the account's own domains are allowed.",
+    input: {
+      url: z.string().describe("Address on one of the account's domains, e.g. https://example.com/contact"),
+      method: z.enum(["GET", "HEAD"]).default("GET"),
+      expect_status: z.number().int().min(100).max(599).optional(),
+      expect_text: z.string().max(200).optional().describe("Text that must appear in the page"),
+    },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { url, method, expect_status, expect_text }) {
+      const r = await fetchChecked(url, await accountHosts(ctx), { method, impl: ctx.http });
+      const { body, ...rest } = r;
+      return {
+        ...rest, title: htmlTitle(body),
+        expectations: {
+          status: expect_status === undefined ? undefined : { expected: expect_status, ok: r.status === expect_status },
+          text: expect_text === undefined ? undefined : { expected: expect_text, found: !!body?.includes(expect_text), searched_bytes: r.bytes, truncated: r.truncated },
+        },
+      };
+    },
+  },
+  {
+    name: "security_headers_get",
+    title: "Security headers of a website",
+    description:
+      "Checks the HTTP security headers of a page: HSTS, Content-Security-Policy, X-Content-Type-Options, protection against framing, Referrer-Policy, Permissions-Policy, " +
+      "and headers that reveal software versions. Only the account's own domains.",
+    input: { url: z.string().describe("Domain or address of the account, e.g. example.com") },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { url }) {
+      const r = await fetchChecked(url, await accountHosts(ctx), { impl: ctx.http, keepBody: false });
+      if (r.error && !r.status) return { url: r.url, error: r.error };
+      return { url: r.final_url, status: r.status, ...gradeHeaders(r.headers, r.final_url.startsWith("https:")) };
+    },
+  },
+  {
+    name: "ssl_tls_get",
+    title: "TLS configuration of a website",
+    description:
+      "Connects to a website of the account over TLS: protocol and cipher negotiated, certificate chain (subject, issuer, expiry), validity and name match, " +
+      "and whether old protocols (TLS 1.0/1.1) are still accepted. Completes ssl_certificates_list.",
+    input: { domain: z.string().describe("Domain of the account") },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { domain }) {
+      const u = checkUrl(domain, await accountHosts(ctx));
+      const info = await (ctx.tls ?? nodeTls)(u.hostname);
+      const issues: string[] = [];
+      if (!info.authorized) issues.push(`certificate not trusted: ${info.error}`);
+      if (!info.hostname_match) issues.push("certificate does not cover this name");
+      if (info.chain[0]?.days_left !== undefined && info.chain[0].days_left! < 15) issues.push(`certificate expires in ${info.chain[0].days_left} day(s)`);
+      if (/TLSv1(\.1)?$/.test(info.protocol ?? "")) issues.push(`old protocol negotiated: ${info.protocol}`);
+      if (/accepted/.test(info.old_protocols ?? "")) issues.push("TLS 1.0/1.1 still accepted");
+      if (info.chain.length < 2) issues.push("intermediate certificate missing from the chain (some clients will fail)");
+      return { ...info, issues };
+    },
+  },
+  // ================================================================ diagnostics
+  {
+    name: "diagnostics_site_get",
+    title: "Why is a website not working?",
+    description:
+      "Cross-checks the HTTP answer, the certificate, DNS (does the domain point to this server?), the folder and its index page, the PHP version and the recent errors of a website, " +
+      "then lists the probable causes with their evidence and a confidence level. These are hypotheses to verify, not certainties.",
+    input: { domain: z.string().describe("Domain of the account") },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { domain }) {
+      const d = await findDomain(ctx, domain);
+      const evidence: any = {};
+      const causes: { cause: string; confidence: "high" | "medium" | "low"; evidence: string[] }[] = [];
+      const allowed = await accountHosts(ctx);
+      const http = await fetchChecked(`https://${d.domain}/`, allowed, { impl: ctx.http }).catch((e) => ({ error: (e as Error).message } as any));
+      evidence.http = { status: http.status, final_url: http.final_url, redirects: http.redirects?.length, time_ms: http.time_ms, certificate: http.tls ? (http.tls.authorized ? "valid" : http.tls.error) : undefined, error: http.error, title: htmlTitle(http.body) };
+      // DNS: does the name resolve to the server's address?
+      try {
+        const serverIp = await accountIp(ctx);
+        const ips = await (ctx.resolve ?? defaultResolve)(d.domain);
+        evidence.dns = { server_ip: serverIp, resolves_to: ips };
+        if (!ips.length) causes.push({ cause: "The domain does not resolve (no DNS address)", confidence: "high", evidence: [`no A/AAAA record found for ${d.domain}`] });
+        else if (serverIp && !ips.includes(serverIp)) causes.push({ cause: "The domain points to another server (DNS not updated, or a CDN/proxy in front)", confidence: "medium", evidence: [`${d.domain} → ${ips.join(", ")}`, `this account's server: ${serverIp}`] });
+      } catch (e) { evidence.dns = { error: (e as Error).message }; }
+      // Folder and index page
+      let top: Awaited<ReturnType<typeof listDir>> = [];
+      if (d.document_root) {
+        top = await listDir(ctx, d.document_root, true).catch(() => []);
+        evidence.folder = { document_root: d.document_root, entries: top.length, index: top.filter((f) => /^index\./i.test(f.name)).map((f) => f.name), htaccess: top.some((f) => f.name === ".htaccess") };
+      }
+      const errors = await ctx.client.uapi("Stats", "get_site_errors", { domain: d.domain, maxlines: 100 }).then((r) => asList(r.data).map((e: any) => String(e.entry ?? ""))).catch(() => [] as string[]);
+      const recent = errors.slice(0, 100);
+      evidence.recent_errors = summariseErrors(recent);
+      const php = (await phpByVhost(ctx))[d.domain];
+      evidence.php = php;
+
+      const s = http.status ?? 0;
+      if (http.error && /Redirect loop|More than/.test(http.error)) causes.push({ cause: "Redirect loop (often HTTPS forced twice, or a wrong site address in the CMS settings)", confidence: "high", evidence: [http.error, ...(http.redirects ?? []).slice(0, 4).map((h: any) => `${h.status} ${h.url} → ${h.location}`)] });
+      if (http.error && /refused|ECONN|timeout|No answer/i.test(http.error)) causes.push({ cause: "No answer from the server for this domain", confidence: "medium", evidence: [http.error] });
+      if (http.tls && !http.tls.authorized) causes.push({ cause: "Certificate problem: browsers show a security warning", confidence: "high", evidence: [String(http.tls.error)] });
+      if (s >= 500) {
+        const fatal = recent.filter((e) => /PHP (Fatal|Parse) error|Allowed memory size|Maximum execution time/i.test(e));
+        if (fatal.length) causes.push({ cause: "PHP error in the site's code", confidence: "high", evidence: [`HTTP ${s}`, ...fatal.slice(0, 3).map((e) => e.slice(0, 220))] });
+        const ht = recent.filter((e) => /\.htaccess: |Invalid command|RewriteRule|AH00526/i.test(e));
+        if (ht.length) causes.push({ cause: ".htaccess contains an invalid line", confidence: "high", evidence: [`HTTP ${s}`, ...ht.slice(0, 2).map((e) => e.slice(0, 220))] });
+        if (!fatal.length && !ht.length) causes.push({ cause: "Server error without a matching log line (application, PHP limits or temporary overload)", confidence: "low", evidence: [`HTTP ${s}`] });
+      }
+      if (s === 403) {
+        if (evidence.folder && !evidence.folder.index.length) causes.push({ cause: "No index page in the folder, and file listing is off", confidence: "high", evidence: [`HTTP 403`, `${d.document_root} has no index.* file`] });
+        const denied = recent.filter((e) => /client denied|AH01630|AH01797|ModSecurity/i.test(e));
+        if (denied.length) causes.push({ cause: "Access refused by a rule (.htaccess, IP blocker or ModSecurity)", confidence: "medium", evidence: denied.slice(0, 3).map((e) => e.slice(0, 220)) });
+      }
+      if (s === 404 && evidence.folder && evidence.folder.entries === 0) causes.push({ cause: "The website's folder is empty", confidence: "high", evidence: [`${d.document_root} is empty`] });
+      if (php && /php(5|7\d|80)$/.test(php)) causes.push({ cause: `Old PHP version (${php}): code written for a newer version may fail, or the reverse after a change`, confidence: "low", evidence: [`PHP of ${d.domain}: ${php}`] });
+      const healthy = s >= 200 && s < 400 && !http.error && (!http.tls || http.tls.authorized);
+      return { domain: d.domain, healthy, probable_causes: healthy && !causes.length ? [] : causes, evidence, note: "Hypotheses ranked by confidence; check them before acting." };
+    },
+  },
+  {
+    name: "diagnostics_performance_get",
+    title: "Why is a website slow?",
+    description:
+      "Measures a website several times (time to first byte, total time, size), checks compression and cache headers, and looks at the account's resource usage and slow-related errors " +
+      "(memory, execution time). Gives observations and hypotheses; a correlation is not a proof of cause.",
+    input: { domain: z.string().describe("Domain of the account"), samples: z.number().int().min(1).max(5).default(3) },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { domain, samples }) {
+      const allowed = await accountHosts(ctx);
+      const url = checkUrl(domain.includes("/") ? domain : `https://${domain}/`, allowed).href;
+      const budget = new HttpBudget(samples * (HTTP_LIMITS.maxRedirects + 1));
+      const runs: HttpResult[] = [];
+      for (let i = 0; i < samples; i++) runs.push(await fetchChecked(url, allowed, { budget, impl: ctx.http, keepBody: false }));
+      const ok = runs.filter((r) => r.status && !r.error);
+      const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
+      const h = ok[0]?.headers ?? {};
+      const observations: string[] = [];
+      const hypotheses: string[] = [];
+      const ttfb = med(ok.map((r) => r.ttfb_ms)), total = med(ok.map((r) => r.time_ms));
+      if (ttfb !== null && ttfb > 800) { observations.push(`slow time to first byte (median ${ttfb} ms)`); hypotheses.push("the server spends time building the page (PHP, database, no page cache)"); }
+      if (!/gzip|br|deflate/i.test(h["content-encoding"] ?? "")) observations.push("page not compressed for this request (the check asks for no compression; confirm with a browser)");
+      if (!h["cache-control"] && !h["expires"]) observations.push("no cache header on the page");
+      if ((ok[0]?.redirects.length ?? 0) > 1) { observations.push(`${ok[0].redirects.length} redirects before the page`); hypotheses.push("each redirect adds a round trip: link directly to the final address"); }
+      let resources: unknown;
+      try {
+        resources = asList((await ctx.client.uapi("ResourceUsage", "get_usages")).data)
+          .filter((u: any) => /cpu|memory|mem|process|entry|io|fault/i.test(`${u.id} ${u.description}`))
+          .map((u: any) => ({ id: u.id, description: u.description, usage: u.usage, maximum: u.maximum }));
+        for (const u of resources as any[]) if (u.maximum && u.usage / u.maximum > 0.8) { observations.push(`${u.description}: ${u.usage}/${u.maximum}`); hypotheses.push(`the account is close to its ${u.description} limit`); }
+      } catch { resources = "not available"; }
+      const errs = await ctx.client.uapi("Stats", "get_site_errors", { domain: new URL(url).hostname, maxlines: 200 }).then((r) => asList(r.data).map((e: any) => String(e.entry ?? ""))).catch(() => [] as string[]);
+      const slowErrs = errs.filter((e) => /Allowed memory size|Maximum execution time|Timeout|timed out|Premature end/i.test(e));
+      if (slowErrs.length) { observations.push(`${slowErrs.length} memory/time-limit error(s) in the recent log`); hypotheses.push("scripts hit PHP limits (memory_limit, max_execution_time) — the code or a plugin may be too heavy"); }
+      return {
+        url, samples: runs.map((r) => ({ status: r.status, ttfb_ms: r.ttfb_ms, total_ms: r.time_ms, bytes: r.bytes, error: r.error })),
+        median: { ttfb_ms: ttfb, total_ms: total },
+        headers: { "content-encoding": h["content-encoding"], "cache-control": h["cache-control"], server: h["server"] },
+        resources, observations, hypotheses,
+        note: "Measured from the hosting server itself: network time to visitors is not included. Correlation is not causation.",
+      };
+    },
+  },
+  {
+    name: "diagnostics_dependencies_get",
+    title: "Map of the account",
+    description:
+      "Links between websites, folders (shared by several domains or not), PHP versions, Node.js applications, Git repositories and databases. " +
+      "Which database a site uses is written in its configuration files, which are not read: such links are only guessed from names and marked as uncertain.",
+    input: {},
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx) {
+      const domains = await collectDomains(ctx);
+      const php = await phpByVhost(ctx);
+      const byRoot = new Map<string, string[]>();
+      for (const d of domains) if (d.document_root) byRoot.set(d.document_root, [...(byRoot.get(d.document_root) ?? []), d.domain]);
+      let apps: any[] = [], repos: any[] = [], dbs: string[] = [];
+      try { apps = Object.entries((await ctx.client.uapi("PassengerApps", "list_applications")).data ?? {}).map(([name, a]: any) => ({ name, path: a.path, domain: a.domain })); } catch { /* optional */ }
+      try { repos = asList((await ctx.client.uapi("VersionControl", "retrieve")).data).map((r: any) => ({ name: r.name, path: r.repository_root })); } catch { /* optional */ }
+      try { dbs = asList((await ctx.client.uapi("Mysql", "list_databases")).data).map((x: any) => x.database ?? x); } catch { /* optional */ }
+      const sites = [...byRoot.entries()].map(([root, names]) => {
+        const words = root.toLowerCase().split(/[\/._-]/).filter((w) => w.length >= 4 && !["home", "public", "html", "www"].includes(w));
+        return {
+          folder: root,
+          domains: names,
+          shared_by_several_domains: names.length > 1,
+          php: [...new Set(names.map((n) => php[n]).filter(Boolean))],
+          nodejs_applications: apps.filter((a) => names.includes(a.domain) || (a.path && (root.startsWith(a.path) || a.path.startsWith(root)))).map((a) => a.name),
+          git_repositories: repos.filter((r) => r.path && (root.startsWith(r.path) || r.path.startsWith(root))).map((r) => r.name),
+          databases_guessed: dbs.filter((db) => words.some((w) => db.toLowerCase().includes(w))).map((db) => ({ database: db, certainty: "uncertain (name match only)" })),
+        };
+      });
+      const used = new Set(sites.flatMap((s) => s.databases_guessed.map((g) => g.database)));
+      return { sites, databases_without_guess: dbs.filter((d) => !used.has(d)), applications_without_domain: apps.filter((a) => !a.domain).map((a) => a.name) };
+    },
+  },
+  {
+    name: "diagnostics_scan",
+    title: "Full check of the account",
+    description:
+      "One call for a full check: security audit, disk usage, recent errors per website, backups, and whether each website answers. " +
+      "Findings are ranked by severity, with their evidence and a recommended action. Each part runs on its own; a part that cannot run is reported.",
+    input: { include_http: z.boolean().default(true).describe("Also open each website's home page") },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { include_http }) {
+      return runScan(ctx, include_http);
+    },
+  },
+  // ================================================================ monitoring (on demand)
+  {
+    name: "monitoring_status_get",
+    title: "Health summary",
+    description: "Short health summary of the hosting (counts by severity and the most important findings), with the time of the measure. Uses diagnostics_scan.",
+    input: {},
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx) {
+      const s = await runScan(ctx, true);
+      const status = s.summary.high ? "problem" : s.summary.medium ? "warning" : "ok";
+      return { measured_at: s.checked_at, status, summary: s.summary, top: s.findings.slice(0, 5), not_checked: s.not_checked };
+    },
+  },
+  {
+    name: "monitoring_disk_get",
+    title: "Disk usage against a threshold",
+    description: "Disk usage of the account compared with a warning threshold, and what takes the most space.",
+    input: { warn_percent: z.number().int().min(10).max(99).default(80) },
+    probe: (ctx) => ctx.client.uapi("Quota", "get_quota_info"),
+    async run(ctx, { warn_percent }) {
+      const disk: any = await runTool(ctx, "account_disk_get", {});
+      const pct = disk?.used_percent;
+      return {
+        measured_at: new Date().toISOString(),
+        used_mb: disk?.used_mb, limit_mb: disk?.limit_mb, used_percent: pct, threshold_percent: warn_percent,
+        state: typeof pct !== "number" ? "unknown (no limit)" : pct >= 95 ? "critical" : pct >= warn_percent ? "warning" : "ok",
+        details: disk,
+      };
+    },
+  },
+  {
+    name: "monitoring_errors_get",
+    title: "Recent errors summary",
+    description:
+      "Summary of the recent web server errors of each website: count by type (PHP fatal, warnings, missing files, refused access, ModSecurity, limits…), " +
+      "most frequent messages, and the trend over the last 24 hours compared with the 24 hours before.",
+    input: {
+      domains: z.array(z.string()).max(15).optional().describe("Default: every domain (15 at most)"),
+      max_lines: z.number().int().min(20).max(500).default(200),
+    },
+    probe: (ctx) => ctx.client.uapi("Stats", "get_site_errors", { domain: ctx.mainDomain, maxlines: 1 }),
+    async run(ctx, { domains, max_lines }) {
+      return errorsSummary(ctx, domains, max_lines);
+    },
+  },
+  // ================================================================ deployment check: snapshots
+  {
+    name: "website_snapshot_take",
+    title: "Snapshot of the websites (before a change)",
+    description:
+      "Records the current state of websites — HTTP status, final address, page title, size and fingerprint of the page, error count, PHP version — " +
+      "so that website_snapshot_compare can detect a regression after a deployment. Snapshots are kept on the MCP server (50 at most), not in cPanel.",
+    input: {
+      domains: z.array(z.string()).max(15).optional().describe("Default: every domain (15 at most)"),
+      label: z.string().max(60).optional().describe("e.g. 'before update'"),
+    },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { domains, label }) {
+      const snap = await takeSnapshot(ctx, domains, label);
+      return { id: snap.id, label: snap.label, taken_at: snap.taken_at, sites: snap.sites.length, next: `After the change, call website_snapshot_compare with before = "${snap.id}".` };
+    },
+  },
+  {
+    name: "website_snapshot_compare",
+    title: "Compare with a snapshot (after a change)",
+    description:
+      "Compares the websites now (or a second snapshot) with an earlier snapshot and lists regressions: site down or in error, status changed, redirect changed, " +
+      "title changed, size changed a lot, more errors in the log, PHP version changed.",
+    input: {
+      before: z.string().describe("Snapshot identifier from website_snapshot_take"),
+      after: z.string().optional().describe("Second snapshot (default: a new one is taken now)"),
+    },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { before, after }) {
+      const all = loadSnapshots(ctx);
+      const a = all.find((s) => s.id === before);
+      if (!a) throw new CpanelError(`Unknown snapshot "${before}". Known: ${all.slice(-10).map((s) => s.id).join(", ") || "none"}`, "api");
+      const b = after ? all.find((s) => s.id === after) : await takeSnapshot(ctx, a.sites.map((s: any) => s.domain), "compare");
+      if (!b) throw new CpanelError(`Unknown snapshot "${after}".`, "api");
+      return compareSnapshots(a, b);
+    },
+  },
+  // ================================================================ access logs analysis
+  {
+    name: "logs_access_analyze",
+    title: "Analyse the access log of a website",
+    description:
+      "Analyses the latest lines of a website's access log: HTTP status codes, most requested pages, errors (4xx/5xx), robots and browsers, traffic per hour, " +
+      "suspicious requests (password attacks on wp-login/xmlrpc, probes for .env/.git, SQL injection attempts). " +
+      "Visitors' IP addresses are anonymised (last part removed) and query strings are dropped by default: they are personal data.",
+    input: {
+      domain: z.string().optional().describe("Website (default: main domain)"),
+      max_lines: z.number().int().min(100).max(20000).default(5000),
+      keep_query: z.boolean().default(false).describe("Keep the part after '?' in addresses (may contain personal data)"),
+    },
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: `${ctx.home ?? ""}/access-logs` }),
+    async run(ctx, { domain, max_lines, keep_query }) {
+      const d = domain ?? ctx.mainDomain;
+      const path = resolvePath(ctx, `access-logs/${d}`);
+      const text = await readText(ctx, path, ACCESS_LOG_MAX_BYTES);
+      const lines = text.split("\n").filter(Boolean).slice(-max_lines);
+      return { domain: d, ...analyseAccessLog(lines, keep_query) };
+    },
+  },
   {
     name: "api_search",
     title: "Search the cPanel API documentation",
@@ -1383,3 +1974,420 @@ export const TOOLS: ToolDef[] = [
     },
   },
 ];
+
+// ================================================================ helpers for search, diagnostics, HTTP, logs
+
+const SEARCH_MAX_READS = 150;
+const WALK_MAX_ENTRIES = 5000;
+const WALK_MAX_DIRS = 400;
+const WALK_MAX_MS = 25_000;
+const ACCESS_LOG_MAX_BYTES = 8 * 1024 * 1024;
+const SKIP_DIRS = new Set(["node_modules", ".git", ".svn", "cache", ".cache"]);
+
+function globToRegExp(glob: string): RegExp {
+  const esc = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${esc}$`, "i");
+}
+const looksText = (name: string) =>
+  !/\.(png|jpe?g|gif|webp|ico|bmp|tiff?|pdf|zip|gz|tgz|bz2|xz|7z|rar|tar|mp[34]|mov|avi|mkv|wav|ogg|woff2?|ttf|eot|otf|exe|bin|so|dll|phar|sqlite|db|psd)$/i.test(name);
+
+interface Entry { name: string; path: string; type: string; size: number; mode?: string; modified?: string }
+
+async function listDir(ctx: Context, abs: string, showHidden: boolean): Promise<Entry[]> {
+  const r = await ctx.client.uapi("Fileman", "list_files", { dir: abs, show_hidden: showHidden ? 1 : 0, include_mime: 0, check_for_leaf_directories: 0 });
+  return asList(r.data)
+    .map((f: any) => ({
+      name: String(f.file), path: f.fullpath ?? `${abs}/${f.file}`, type: f.type === "dir" ? "dir" : "file", size: Number(f.size ?? 0),
+      mode: f.nicemode ?? f.mode, modified: f.mtime ? new Date(f.mtime * 1000).toISOString() : undefined,
+    }))
+    .filter((f) => !isDenied(f.path, ctx.cfg.fileDenyPatterns));
+}
+
+async function walkFiles(ctx: Context, root: string, o: { maxDepth: number; showHidden: boolean; includeDirs?: boolean }) {
+  const started = Date.now();
+  const files: Entry[] = [], dirs: Entry[] = [];
+  let truncated = false, reason = "", denied = 0, dirsSeen = 0;
+  const queue: [string, number][] = [[root, 0]];
+  while (queue.length) {
+    const [dir, depth] = queue.shift()!;
+    if (++dirsSeen > WALK_MAX_DIRS) { truncated = true; reason = `${WALK_MAX_DIRS} folders`; break; }
+    if (Date.now() - started > WALK_MAX_MS) { truncated = true; reason = "time limit"; break; }
+    let all: any[];
+    try {
+      all = asList((await ctx.client.uapi("Fileman", "list_files", { dir, show_hidden: o.showHidden ? 1 : 0, include_mime: 0, check_for_leaf_directories: 0 })).data);
+    } catch { continue; }
+    for (const f of all) {
+      const path = f.fullpath ?? `${dir}/${f.file}`;
+      if (isDenied(path, ctx.cfg.fileDenyPatterns)) { denied++; continue; }
+      const e: Entry = { name: String(f.file), path, type: f.type === "dir" ? "dir" : "file", size: Number(f.size ?? 0), mode: f.nicemode ?? f.mode, modified: f.mtime ? new Date(f.mtime * 1000).toISOString() : undefined };
+      if (e.type === "dir") {
+        if (o.includeDirs) dirs.push(e);
+        if (depth < o.maxDepth && !SKIP_DIRS.has(e.name)) queue.push([path, depth + 1]);
+      } else files.push(e);
+      if (files.length + dirs.length >= WALK_MAX_ENTRIES) { truncated = true; reason = `${WALK_MAX_ENTRIES} entries`; queue.length = 0; break; }
+    }
+  }
+  return { root, files, dirs, truncated, reason, denied, skipped_folders: [...SKIP_DIRS] };
+}
+
+/** Reads a text file (deny list and size limit apply). */
+async function readText(ctx: Context, abs: string, max = ctx.cfg.maxFileBytes): Promise<string> {
+  const hit = isDenied(abs, ctx.cfg.fileDenyPatterns);
+  if (hit) throw new CpanelError(`Access to this path is blocked by the deny list (matches "${hit}").`, "api");
+  try {
+    const info = (await ctx.client.uapi("Fileman", "get_file_information", { path: abs })).data;
+    if (info?.size && info.size > max) throw new CpanelError(`File too large (${info.size} bytes, limit ${max}).`, "api");
+  } catch (e) { if (e instanceof CpanelError && e.message.startsWith("File too large")) throw e; }
+  const i = abs.lastIndexOf("/");
+  const r = await ctx.client.uapi("Fileman", "get_file_content", { dir: abs.slice(0, i) || "/", file: abs.slice(i + 1) });
+  const content: string = r.data?.content ?? "";
+  return content.length > max ? content.slice(0, max) : content;
+}
+
+async function findDomain(ctx: Context, domain?: string) {
+  const all = await collectDomains(ctx);
+  const want = (domain ?? ctx.mainDomain ?? "").toLowerCase().replace(/^www\./, "");
+  const d = all.find((x) => x.domain.toLowerCase() === want) ?? (!domain ? all.find((x) => x.type === "main") : undefined);
+  if (!d) throw new CpanelError(`${domain} is not a domain of this account.`, "api");
+  return d;
+}
+
+async function accountHosts(ctx: Context) {
+  return hostsFrom((await collectDomains(ctx)).map((d) => d.domain));
+}
+
+async function accountIp(ctx: Context): Promise<string | undefined> {
+  try {
+    const dd = (await ctx.client.uapi("DomainInfo", "domains_data")).data ?? {};
+    return dd.main_domain?.ip ?? asList(dd.addon_domains)[0]?.ip;
+  } catch { return undefined; }
+}
+
+async function defaultResolve(host: string): Promise<string[]> {
+  const out: string[] = [];
+  try { out.push(...(await dnsPromises.resolve4(host))); } catch { /* none */ }
+  try { out.push(...(await dnsPromises.resolve6(host))); } catch { /* none */ }
+  return out;
+}
+
+async function phpByVhost(ctx: Context): Promise<Record<string, string>> {
+  try {
+    return Object.fromEntries(asList((await ctx.client.uapi("LangPHP", "php_get_vhost_versions")).data).map((v: any) => [v.vhost, v.version]));
+  } catch { return {}; }
+}
+
+async function runTool(ctx: Context, name: string, args: any) {
+  const t = TOOLS.find((x) => x.name === name);
+  if (!t) throw new Error(`unknown tool ${name}`);
+  return t.run(ctx, args);
+}
+
+// ---------------------------------------------------------------- WordPress
+
+async function findWordPress(ctx: Context) {
+  const domains = await collectDomains(ctx);
+  const roots = new Map<string, string>();
+  for (const d of domains) if (d.document_root && !roots.has(d.document_root)) roots.set(d.document_root, d.domain);
+  const found: { path: string; domain?: string }[] = [];
+  let calls = 0;
+  for (const [root, domain] of roots) {
+    if (calls > 60) break;
+    const top = await listDir(ctx, root, false).catch(() => []); calls++;
+    if (top.some((f) => f.name === "wp-includes")) { found.push({ path: root, domain }); continue; }
+    for (const sub of top.filter((f) => f.type === "dir" && !SKIP_DIRS.has(f.name)).slice(0, 20)) {
+      if (calls > 60) break;
+      const inner = await listDir(ctx, sub.path, false).catch(() => []); calls++;
+      if (inner.some((f) => f.name === "wp-includes")) found.push({ path: sub.path, domain });
+    }
+  }
+  return found;
+}
+
+function wpHeader(text: string, keys: string[]) {
+  const head = text.slice(0, 8192);
+  const out: Record<string, string> = {};
+  for (const k of keys) {
+    const m = head.match(new RegExp(`^[ \\t/*#@]*${k}:\\s*(.+)$`, "mi"));
+    if (m) out[k.toLowerCase().replace(/ /g, "_")] = m[1].trim().slice(0, 120);
+  }
+  return out;
+}
+
+async function wpComponents(ctx: Context, path: string, kind: "plugins" | "themes") {
+  const base = `${resolvePath(ctx, path)}/wp-content/${kind}`;
+  const entries = await listDir(ctx, base, false);
+  const items: any[] = [];
+  let reads = 0;
+  const keys = kind === "plugins" ? ["Plugin Name", "Version", "Requires PHP", "Requires at least", "Author"] : ["Theme Name", "Version", "Template", "Requires PHP", "Author"];
+  for (const e of entries.slice(0, 80)) {
+    if (reads > 150) { items.push({ folder: e.name, note: "not read (limit)" }); continue; }
+    if (kind === "plugins" && e.type === "file" && e.name.endsWith(".php")) {
+      reads++;
+      const h = wpHeader(await readText(ctx, e.path).catch(() => ""), keys);
+      if (h.plugin_name) items.push({ file: e.name, ...h });
+      continue;
+    }
+    if (e.type !== "dir") continue;
+    let h: Record<string, string> = {};
+    if (kind === "themes") {
+      reads++;
+      h = wpHeader(await readText(ctx, `${e.path}/style.css`).catch(() => ""), keys);
+    } else {
+      const candidates = [`${e.path}/${e.name}.php`];
+      const inner = await listDir(ctx, e.path, false).catch(() => []);
+      for (const f of inner) if (f.type === "file" && f.name.endsWith(".php") && !candidates.includes(f.path)) candidates.push(f.path);
+      for (const c of candidates.slice(0, 4)) {
+        if (!inner.some((f) => f.path === c)) continue;
+        reads++;
+        h = wpHeader(await readText(ctx, c).catch(() => ""), keys);
+        if (h.plugin_name) break;
+      }
+    }
+    items.push({ folder: e.name, ...h });
+  }
+  let mu: string[] | undefined;
+  if (kind === "plugins") mu = (await listDir(ctx, `${resolvePath(ctx, path)}/wp-content/mu-plugins`, false).catch(() => [])).map((f) => f.name);
+  return { path: base, total: items.length, [kind]: items, must_use_plugins: mu, note: kind === "plugins" ? "Active or not is stored in the database (not read)." : undefined };
+}
+
+// ---------------------------------------------------------------- errors
+
+const ERROR_TYPES: [string, RegExp][] = [
+  ["php_fatal", /PHP (Fatal|Parse) error|Uncaught /i],
+  ["php_limits", /Allowed memory size|Maximum execution time/i],
+  ["php_warning", /PHP Warning/i],
+  ["php_notice", /PHP (Notice|Deprecated)/i],
+  ["htaccess", /\.htaccess: |Invalid command|AH00526/i],
+  ["modsecurity", /ModSecurity/i],
+  ["access_denied", /client denied|AH01630|AH01797|Permission denied/i],
+  ["missing_file", /File does not exist|AH00128|script .* not found/i],
+  ["timeout", /Timeout|timed out|Premature end/i],
+];
+const errorType = (e: string) => ERROR_TYPES.find(([, re]) => re.test(e))?.[0] ?? "other";
+const normaliseError = (e: string) =>
+  e.replace(/^\[[^\]]*\]\s*/g, "").replace(/\[(client|pid|tid) [^\]]*\]\s*/gi, "").replace(/\b\d+\b/g, "#").replace(/\s+/g, " ").trim().slice(0, 160);
+
+function summariseErrors(entries: string[]) {
+  const by: Record<string, number> = {};
+  const msgs = new Map<string, number>();
+  for (const e of entries) {
+    by[errorType(e)] = (by[errorType(e)] ?? 0) + 1;
+    const n = normaliseError(e);
+    msgs.set(n, (msgs.get(n) ?? 0) + 1);
+  }
+  return { total: entries.length, by_type: by, frequent: [...msgs.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([message, count]) => ({ count, message })) };
+}
+
+async function errorsSummary(ctx: Context, domains: string[] | undefined, maxLines: number) {
+  const list = (domains?.length ? domains : (await collectDomains(ctx)).filter((d) => d.type !== "parked").map((d) => d.domain)).slice(0, 15);
+  const now = Date.now() / 1000;
+  const rows = [];
+  for (const d of list) {
+    try {
+      const e = asList((await ctx.client.uapi("Stats", "get_site_errors", { domain: d, maxlines: maxLines })).data).map((x: any) => ({ t: Number(x.date ?? 0), entry: String(x.entry ?? "") }));
+      const last24 = e.filter((x) => x.t > now - 86400).length, prev24 = e.filter((x) => x.t <= now - 86400 && x.t > now - 172800).length;
+      rows.push({
+        domain: d, ...summariseErrors(e.map((x) => x.entry)),
+        last_24h: last24, previous_24h: prev24, trend: last24 > prev24 * 1.5 && last24 >= 5 ? "rising" : last24 < prev24 / 1.5 ? "falling" : "stable",
+        newest: e.length ? new Date(Math.max(...e.map((x) => x.t)) * 1000).toISOString() : undefined,
+      });
+    } catch (err) { rows.push({ domain: d, error: (err as Error).message }); }
+  }
+  return { measured_at: new Date().toISOString(), lines_per_domain: maxLines, domains: rows };
+}
+
+// ---------------------------------------------------------------- security headers
+
+function gradeHeaders(h: Record<string, string>, https: boolean) {
+  const checks: { header: string; ok: boolean; value?: string; advice?: string }[] = [];
+  const add = (header: string, ok: boolean, advice: string) => checks.push({ header, ok, value: h[header], advice: ok ? undefined : advice });
+  const hsts = h["strict-transport-security"];
+  add("strict-transport-security", !https ? false : !!hsts && /max-age=(\d+)/.test(hsts) && Number(hsts.match(/max-age=(\d+)/)![1]) >= 15552000,
+    https ? "Add Strict-Transport-Security: max-age=31536000 (only once the whole site works in HTTPS)" : "The page is not served over HTTPS");
+  add("content-security-policy", !!h["content-security-policy"], "Add a Content-Security-Policy (start in Report-Only mode to avoid breaking the site)");
+  add("x-content-type-options", (h["x-content-type-options"] ?? "").toLowerCase() === "nosniff", "Add X-Content-Type-Options: nosniff");
+  add("x-frame-options", !!h["x-frame-options"] || /frame-ancestors/i.test(h["content-security-policy"] ?? ""), "Add X-Frame-Options: SAMEORIGIN or CSP frame-ancestors (protection against clickjacking)");
+  add("referrer-policy", !!h["referrer-policy"], "Add Referrer-Policy: strict-origin-when-cross-origin");
+  add("permissions-policy", !!h["permissions-policy"], "Add a Permissions-Policy limiting camera, microphone, geolocation…");
+  const leaks = ["server", "x-powered-by", "x-generator", "x-aspnet-version"].filter((k) => h[k] && /\d/.test(h[k])).map((k) => ({ header: k, value: h[k], advice: "Hide the version number" }));
+  const score = checks.filter((c) => c.ok).length;
+  return { score: `${score}/${checks.length}`, grade: score >= 6 ? "A" : score >= 5 ? "B" : score >= 3 ? "C" : score >= 2 ? "D" : "F", checks, version_leaks: leaks };
+}
+
+// ---------------------------------------------------------------- full scan
+
+const ADVICE: Record<string, string> = {
+  ssl: "Renew or reinstall the certificate (Let's Encrypt).",
+  autossl: "Read the AutoSSL problem: usually a domain that does not point to the server.",
+  mysql_remote: "Remove '%' from Remote MySQL; allow only your own IP addresses.",
+  modsecurity: "Turn ModSecurity back on unless a known rule breaks the site.",
+  php: "Move the website to a supported PHP version (test first).",
+  ftp: "Turn off anonymous FTP.",
+  email_auth: "Fix SPF/DKIM in Email Deliverability.",
+  directory_listing: "Turn off directory indexing or add an index page.",
+  last_login: "If this address is not yours, change the cPanel password and revoke API tokens.",
+  disk: "Delete old backups, logs or mail, or raise the quota.",
+  errors: "Read the errors with errorlog_webserver_read and fix the code or plugin concerned.",
+  backups: "Check the hosting backups, or create a backup.",
+  http: "Run diagnostics_site_get on this domain.",
+};
+
+async function runScan(ctx: Context, includeHttp: boolean) {
+  type F = { severity: "high" | "medium" | "low" | "info"; area: string; message: string; evidence?: string; recommendation?: string };
+  const findings: F[] = [];
+  const notChecked: { part: string; reason: string }[] = [];
+  const part = async (name: string, fn: () => Promise<void>) => {
+    try { await fn(); } catch (e) { notChecked.push({ part: name, reason: (e as Error).message }); }
+  };
+  await part("security", async () => {
+    const a: any = await runTool(ctx, "audit_security_get", {});
+    for (const f of a.findings) findings.push({ ...f, recommendation: ADVICE[f.area] });
+    for (const s of a.not_checked) notChecked.push({ part: `security/${s.area}`, reason: s.reason });
+  });
+  await part("disk", async () => {
+    const d: any = await runTool(ctx, "account_disk_get", {});
+    const p = d?.used_percent;
+    if (typeof p === "number" && p >= 80) findings.push({ severity: p >= 95 ? "high" : "medium", area: "disk", message: `Disk ${p}% used`, evidence: `${d.used_mb} MB of ${d.limit_mb} MB`, recommendation: ADVICE.disk });
+  });
+  await part("errors", async () => {
+    const s = await errorsSummary(ctx, undefined, 200);
+    for (const r of s.domains as any[]) {
+      if (r.error) continue;
+      const fatal = (r.by_type?.php_fatal ?? 0) + (r.by_type?.htaccess ?? 0);
+      if (fatal) findings.push({ severity: "high", area: "errors", message: `${r.domain}: ${fatal} fatal PHP/.htaccess error(s) in the recent log`, evidence: r.frequent?.[0]?.message, recommendation: ADVICE.errors });
+      else if (r.trend === "rising") findings.push({ severity: "medium", area: "errors", message: `${r.domain}: errors rising (${r.last_24h} in 24 h, ${r.previous_24h} the day before)`, evidence: r.frequent?.[0]?.message, recommendation: ADVICE.errors });
+    }
+  });
+  await part("backups", async () => {
+    const b: any = await runTool(ctx, "backups_integrity_get", { max_age_days: 7 });
+    for (const f of b.findings) findings.push({ severity: f.severity, area: "backups", message: f.message, recommendation: ADVICE.backups });
+  });
+  if (includeHttp) {
+    await part("http", async () => {
+      const h: any = await runTool(ctx, "http_sites_check", {});
+      for (const s of h.sites) {
+        if (s.ok) continue;
+        const sev = !s.status || s.status >= 500 || (s.certificate && s.certificate !== "valid") ? "high" : "medium";
+        findings.push({ severity: sev, area: "http", message: `${s.domain}: ${s.error ?? `HTTP ${s.status}`}`, evidence: s.final_url, recommendation: ADVICE.http });
+      }
+    });
+  }
+  const order = { high: 0, medium: 1, low: 2, info: 3 };
+  findings.sort((a, b) => order[a.severity] - order[b.severity]);
+  return {
+    checked_at: new Date().toISOString(),
+    summary: { high: findings.filter((f) => f.severity === "high").length, medium: findings.filter((f) => f.severity === "medium").length, low: findings.filter((f) => f.severity === "low").length },
+    findings, not_checked: notChecked,
+  };
+}
+
+// ---------------------------------------------------------------- snapshots
+
+const memorySnapshots: any[] = [];
+function snapshotsFile(ctx: Context) {
+  return ctx.settings ? join(dirname(ctx.settings.statePath), "snapshots.json") : undefined;
+}
+function loadSnapshots(ctx: Context): any[] {
+  const f = snapshotsFile(ctx);
+  if (!f) return memorySnapshots;
+  try { return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : []; } catch { return []; }
+}
+function saveSnapshots(ctx: Context, list: any[]) {
+  const f = snapshotsFile(ctx);
+  const kept = list.slice(-50);
+  if (!f) { memorySnapshots.splice(0, memorySnapshots.length, ...kept); return; }
+  mkdirSync(dirname(f), { recursive: true, mode: 0o700 });
+  writeFileSync(f, JSON.stringify(kept), { mode: 0o600 });
+}
+
+async function takeSnapshot(ctx: Context, domains: string[] | undefined, label?: string) {
+  const allowed = await accountHosts(ctx);
+  const list = (domains?.length ? domains : (await collectDomains(ctx)).filter((d) => d.type !== "parked").map((d) => d.domain)).slice(0, 15);
+  const php = await phpByVhost(ctx);
+  const budget = new HttpBudget(list.length * (HTTP_LIMITS.maxRedirects + 1));
+  const sites = [];
+  for (const d of list) {
+    const r = await fetchChecked(`https://${d}/`, allowed, { budget, impl: ctx.http }).catch((e) => ({ error: (e as Error).message } as any));
+    const errs = await ctx.client.uapi("Stats", "get_site_errors", { domain: d, maxlines: 200 }).then((x) => asList(x.data).map((e: any) => Number(e.date ?? 0))).catch(() => [] as number[]);
+    sites.push({ domain: d, status: r.status ?? 0, final_url: r.final_url, title: htmlTitle(r.body), bytes: r.bytes ?? 0, hash: bodyHash(r.body), error: r.error, php: php[d], error_times: errs.filter(Boolean).slice(0, 200) });
+  }
+  const now = new Date();
+  const snap = { id: `snap-${now.toISOString().replace(/[-:]/g, "").slice(0, 15)}-${Math.random().toString(36).slice(2, 6)}`, label, taken_at: now.toISOString(), sites };
+  saveSnapshots(ctx, [...loadSnapshots(ctx), snap]);
+  return snap;
+}
+
+function compareSnapshots(a: any, b: any) {
+  const since = Date.parse(a.taken_at) / 1000;
+  const changes = [];
+  for (const sa of a.sites) {
+    const sb = b.sites.find((x: any) => x.domain === sa.domain);
+    if (!sb) continue;
+    const diffs: { severity: string; change: string }[] = [];
+    const okA = sa.status >= 200 && sa.status < 400 && !sa.error, okB = sb.status >= 200 && sb.status < 400 && !sb.error;
+    if (okA && !okB) diffs.push({ severity: "high", change: `site now failing: ${sb.error ?? `HTTP ${sb.status}`}` });
+    else if (!okA && okB) diffs.push({ severity: "info", change: `site fixed: now HTTP ${sb.status}` });
+    else if (sa.status !== sb.status) diffs.push({ severity: "medium", change: `status ${sa.status} → ${sb.status}` });
+    if (sa.final_url !== sb.final_url) diffs.push({ severity: "medium", change: `final address ${sa.final_url} → ${sb.final_url}` });
+    if (sa.title !== sb.title) diffs.push({ severity: "low", change: `title "${sa.title ?? ""}" → "${sb.title ?? ""}"` });
+    if (sa.bytes && sb.bytes && Math.abs(sb.bytes - sa.bytes) / sa.bytes > 0.5) diffs.push({ severity: "medium", change: `page size ${sa.bytes} → ${sb.bytes} bytes` });
+    else if (sa.hash !== sb.hash) diffs.push({ severity: "info", change: "page content changed" });
+    const newErrors = (sb.error_times ?? []).filter((t: number) => t > since).length;
+    if (newErrors) diffs.push({ severity: newErrors >= 10 ? "high" : "medium", change: `${newErrors} new error line(s) in the log since the snapshot` });
+    if (sa.php !== sb.php) diffs.push({ severity: "medium", change: `PHP ${sa.php} → ${sb.php}` });
+    changes.push({ domain: sa.domain, regressions: diffs.filter((d) => d.severity !== "info").length, changes: diffs });
+  }
+  const regress = changes.filter((c) => c.regressions);
+  return { before: { id: a.id, label: a.label, taken_at: a.taken_at }, after: { id: b.id, label: b.label, taken_at: b.taken_at }, verdict: regress.length ? "regressions found" : "no regression detected", sites: changes };
+}
+
+// ---------------------------------------------------------------- access log
+
+const anonymiseIp = (ip: string) =>
+  ip.includes(":") ? ip.split(":").slice(0, 3).join(":") + "::" : ip.replace(/\.\d+$/, ".0");
+const BOT = /bot|crawl|spider|slurp|curl|wget|python|go-http|java\/|scanner|ahrefs|semrush|mj12|petal|bytespider|gptbot|claude|facebookexternalhit|headless/i;
+const PROBES = /\/\.env|\/\.git|phpmyadmin|\/wp-config|\/\.aws|server-status|phpunit|\/\.ssh|\/config\.(json|yml)|\/backup|\.sql(\.gz)?$/i;
+const SQLI = /union(\s|%20|\+)+select|'(\s|%20|\+)*or(\s|%20|\+)*'?1'?=|sleep\(|benchmark\(|information_schema|%27(%20|\+)or/i;
+const TRAVERSAL = /\.\.\/|%2e%2e|\/etc\/passwd/i;
+
+function analyseAccessLog(lines: string[], keepQuery: boolean) {
+  const re = /^(\S+) \S+ \S+ \[([^\]]+)\] "(\S+) (\S+)[^"]*" (\d{3}) (\S+)(?: "([^"]*)" "([^"]*)")?/;
+  const count = (m: Map<string, number>, k: string) => m.set(k, (m.get(k) ?? 0) + 1);
+  const top = (m: Map<string, number>, n: number) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([key, count]) => ({ key, count }));
+  const status = new Map<string, number>(), pages = new Map<string, number>(), errors = new Map<string, number>(), agents = new Map<string, number>(),
+    hours = new Map<string, number>(), ips = new Map<string, number>(), loginByIp = new Map<string, number>();
+  const suspicious = { wp_login_posts: 0, xmlrpc_posts: 0, probes: 0, sql_injection: 0, path_traversal: 0 };
+  let bots = 0, browsers = 0, bytes = 0, unparsed = 0, first: string | undefined, last: string | undefined;
+  for (const l of lines) {
+    const m = l.match(re);
+    if (!m) { unparsed++; continue; }
+    const [, ip, time, method, rawPath, code, size, , ua = ""] = m;
+    first ??= time; last = time;
+    const path = keepQuery ? rawPath : rawPath.split("?")[0];
+    const anon = anonymiseIp(ip);
+    count(status, code); count(pages, path); count(ips, anon);
+    if (code >= "400") count(errors, `${code} ${path}`);
+    if (BOT.test(ua)) { bots++; count(agents, `bot: ${ua.slice(0, 80)}`); } else { browsers++; count(agents, ua.slice(0, 80) || "(none)"); }
+    const hm = time.match(/^(\d+)\/(\w+)\/(\d+):(\d+)/);
+    if (hm) count(hours, `${hm[3]}-${hm[2]}-${hm[1]} ${hm[4]}h`);
+    bytes += Number(size) || 0;
+    if (method === "POST" && /wp-login\.php/.test(rawPath)) { suspicious.wp_login_posts++; count(loginByIp, anon); }
+    if (method === "POST" && /xmlrpc\.php/.test(rawPath)) suspicious.xmlrpc_posts++;
+    if (PROBES.test(rawPath)) suspicious.probes++;
+    if (SQLI.test(decodeURIComponentSafe(rawPath))) suspicious.sql_injection++;
+    if (TRAVERSAL.test(rawPath)) suspicious.path_traversal++;
+  }
+  const classes: Record<string, number> = {};
+  for (const [c, n] of status) classes[`${c[0]}xx`] = (classes[`${c[0]}xx`] ?? 0) + n;
+  return {
+    lines_analysed: lines.length - unparsed, unparsed_lines: unparsed, period: { from: first, to: last }, bytes_sent: bytes,
+    status_classes: classes, status_codes: Object.fromEntries([...status.entries()].sort()),
+    top_pages: top(pages, 15), top_errors: top(errors, 10),
+    visitors: { robots: bots, browsers, top_agents: top(agents, 10) },
+    per_hour: Object.fromEntries([...hours.entries()].slice(-48)),
+    top_addresses_anonymised: top(ips, 10),
+    suspicious: { ...suspicious, wp_login_attackers_anonymised: top(loginByIp, 5) },
+    privacy: `IP addresses anonymised (last part removed)${keepQuery ? "" : ", query strings dropped"}; raw lines are never returned.`,
+  };
+}
+function decodeURIComponentSafe(s: string) { try { return decodeURIComponent(s); } catch { return s; } }

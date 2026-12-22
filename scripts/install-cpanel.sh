@@ -167,6 +167,8 @@ fi
 # shellcheck disable=SC1091
 ( set +u; source "$VENV/bin/activate"; cd "$APP_ROOT" && npm install --include=dev --no-audit --no-fund --loglevel=error && npm run build --silent ) \
   || die "Install or build failed (see above)."
+# npm may rewrite package-lock.json (other npm version): put it back so the copy stays clean for updates.
+git -C "$APP_ROOT" checkout -- package-lock.json 2>/dev/null || true
 ok "dependencies installed, code built"
 # Apache (user nobody) must read the Passenger .htaccess written in the subdomain folder, or every request gets a 403.
 HTACCESS="$HOME/$DIR/.htaccess"

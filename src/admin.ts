@@ -97,6 +97,9 @@ function run(cmd: string, args: string[], cwd: string, timeoutMs = 300_000): Pro
   });
 }
 
+/** Files rewritten by the install itself: put back before an update, never counted as changed by hand. */
+const GENERATED = new Set(["package-lock.json"]);
+
 const npmBin = () => {
   const p = join(dirname(process.execPath), "npm");
   return existsSync(p) ? p : "npm";
@@ -135,7 +138,9 @@ export class Updater {
     base.commits = (await g("log", "--format=%h %ad %s", "--date=short", "-n", "50", "HEAD..@{u}")).out.trim().split("\n").filter(Boolean);
     base.changelog = (await g("diff", "HEAD..@{u}", "--", "CHANGELOG.md")).out
       .split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1)).slice(0, 120);
-    base.dirty = (await g("status", "--porcelain", "--untracked-files=no")).out.trim().split("\n").filter(Boolean);
+    // package-lock.json is rewritten by npm install itself (other npm version): not a change made by hand.
+    base.dirty = (await g("status", "--porcelain", "--untracked-files=no")).out.trim().split("\n").filter(Boolean)
+      .filter((l) => !GENERATED.has(l.trim().split(/\s+/).slice(1).join(" ")));
     this.write(this.checkPath, base);
     return base;
   }
@@ -163,6 +168,7 @@ export class Updater {
     };
     const ok =
       (await step("git: same commit as shown?", "git", ["merge-base", "--is-ancestor", "HEAD", job.to])) &&
+      (await step("git: put back the files npm rewrites", "git", ["checkout", "--", ...GENERATED])) &&
       (await step("git: install the version", "git", ["merge", "--ff-only", job.to])) &&
       (await step("npm install", npmBin(), ["install", "--include=dev", "--no-audit", "--no-fund", "--loglevel=error"])) &&
       (await step("build", npmBin(), ["run", "build", "--silent"]));

@@ -115,6 +115,7 @@ function repos(build = "require('fs').writeFileSync('built.txt','ok')") {
   execFileSync("git", ["clone", "-q", origin, work]);
   writeFileSync(join(work, "package.json"), JSON.stringify({ name: "x", version: "1.0.0", scripts: { build: `node -e "${build}"` } }));
   writeFileSync(join(work, "CHANGELOG.md"), "# Changelog\n");
+  writeFileSync(join(work, "package-lock.json"), JSON.stringify({ name: "x", lockfileVersion: 3 }) + "\n");
   git(work, "add", "."); git(work, "commit", "-qm", "first"); git(work, "push", "-q", "origin", "HEAD:main");
   execFileSync("git", ["clone", "-q", origin, app]);
   writeFileSync(join(work, "CHANGELOG.md"), "# Changelog\n\n## 2.0.0\n- New thing\n");
@@ -126,8 +127,11 @@ test("update: shows the new commits and CHANGELOG, installs exactly that version
   const r = repos();
   let restarts = 0;
   const u = new Updater(r.app, r.stateDir, () => restarts++);
+  // as after the install script: npm rewrote the lock file
+  writeFileSync(join(r.app, "package-lock.json"), JSON.stringify({ name: "x", lockfileVersion: 3, rewritten: true }) + "\n");
   const c = await u.check();
   assert.equal(c.error, undefined);
+  assert.deepEqual(c.dirty, [], "lock file rewritten by npm is not counted");
   assert.equal(c.commits.length, 1); assert.match(c.commits[0], /second: new thing/);
   assert.ok(c.changelog.includes("- New thing"));
   assert.match(u.apply("0".repeat(40)) ?? "", /not the one shown/);
@@ -155,6 +159,9 @@ test("update: a failed build goes back to the previous version, no restart; hand
   assert.equal(u.job().state, "failed");
   assert.equal(git(r.app, "rev-parse", "HEAD"), before, "previous version back");
   assert.equal(restarts, 0);
+  // package-lock.json rewritten by npm is not a change by hand
+  writeFileSync(join(r.app, "package-lock.json"), "{}\n");
+  assert.deepEqual((await u.check()).dirty, []);
   // hand-made change
   writeFileSync(join(r.app, "CHANGELOG.md"), "edited by hand\n");
   const c2 = await u.check();

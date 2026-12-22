@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.27.1 — 2026-12-22
+
+### Fixed
+- Panel update refused with "M package-lock.json": npm install rewrites that file itself (other npm version). It is no longer counted as a change made by hand, and is put back before an update; the install script also puts it back after installing.
+
 ## 0.27.0 — 2026-12-22
 
 ### Added

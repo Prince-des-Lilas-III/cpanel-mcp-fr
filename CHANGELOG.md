@@ -1,0 +1,60 @@
+# Changelog
+
+All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
+The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
+
+## 0.19.0 — 2026-12-22
+
+### Added (read-only, moved from the v2 plan to v1)
+- `email_folders_list`: folders of a mailbox with message and unread counts (IMAP `LIST`/`STATUS`).
+- `files_trash_list`: File Manager trash with the original path of each item.
+- `git_deployments_list`: deployment history of the cPanel Git repositories.
+- `cron_jobs_list`, `cron_email_get`: scheduled tasks and the address receiving their output. Passwords, tokens and keys in commands are masked.
+- `ssh_keys_list`: public SSH keys with their SHA256 fingerprint; private keys are never requested.
+- `calendars_list`, `calendars_events_list`, `calendars_events_get`, `contacts_books_list`, `contacts_list`, `contacts_get`: calendars and contacts over CalDAV/CardDAV, read-only (`PROPFIND`/`REPORT` only), with the mailbox password from the settings file.
+- cPanel API 2 support in the client (read calls only), needed for cron jobs and SSH keys.
+- Settings: `dav_host` / `dav_port` per mailbox.
+- `CHANGELOG.md` and `SECURITY.md`.
+
+## 0.18.1 — 2026-12-22
+### Added
+- Settings `pagination.enabled` and `pagination.ttl_minutes`.
+
+## 0.18.0 — 2026-12-22
+### Added
+- `account_overview_get`: the whole account in one call.
+- `files_read`: line ranges (`start_line`, `lines`) and search with context (`search`, `around`); partial reads accept files up to 2 MB.
+- `since` for `errorlog_webserver_read` and `errorlog_suexec_read`.
+- Long results are cut into pages read with `output_page_get` (kept in memory only, bound to the client that asked).
+
+## 0.17.0 — 2026-12-22
+### Added
+- HTTP checks of the account's own websites with SSRF safeguards: `http_sites_check`, `http_url_get`, `security_headers_get`, `ssl_tls_get`.
+- Diagnostics: `diagnostics_scan`, `diagnostics_site_get`, `diagnostics_performance_get`, `diagnostics_dependencies_get`.
+- Monitoring on demand: `monitoring_status_get`, `monitoring_disk_get`, `monitoring_errors_get`.
+- `website_structure_get`, `website_snapshot_take`, `website_snapshot_compare`.
+- WordPress inventory: `wordpress_sites_list`, `wordpress_plugins_list`, `wordpress_themes_list`.
+- `files_search`, `files_compare`, `security_permissions_list`, `backups_integrity_get`.
+- `logs_access_analyze` with anonymised IP addresses and query strings dropped by default.
+### Changed
+- Documentation and tests use neutral example domains only.
+
+## 0.16.0 — 2026-12-22
+### Added
+- Email authentication, routing, default address and delivery trace; contacts settings; calendar delegations; last login; directory privacy; hotlink protection; ModSecurity; directory indexes; FTP sessions; statistics reports; log archives and settings; PHP error logs; backup browsing; Passenger applications.
+- `audit_security_get`: risks of the account ranked by severity.
+
+## 0.15.0 — 2026-12-21
+### Added
+- Remote mode for every assistant: redirect presets (`claude`, `chatgpt`, `copilot`, `vscode`, `cursor`, `mistral`, `gemini`, `loopback`, `all`), exact and prefix rules, RFC 9207 `iss`, fixed access keys, manual OAuth clients, `remote-allow`.
+
+## 0.14.0 — 2026-12-21
+### Added
+- Remote (HTTP) mode: OAuth 2.1 with PKCE, consent page protected by the owner password, rotating hashed tokens with reuse detection, optional IP allow list, Passenger entry point, `remote-setup` / `remote-status` / `remote-revoke`.
+
+## 0.13.0 — 2026-12-21
+### Added
+- `mysql_remote_list`, `mysql_restrictions_get`.
+
+## 0.1.0 – 0.12.0 — 2026-12-21
+- First read-only server with automatic detection of the available tools: account, domains and redirects, shared document roots, SSL certificates and AutoSSL, MySQL databases and privileges, files (list, read, information) with a deny list, FTP accounts, Git repositories, email accounts, forwarders, auto-responders, mailing lists, filters, spam settings, email messages and attachments over IMAP (read-only), DNS zone, error logs, bandwidth, PHP versions and settings, Apache handlers and MIME types, error pages, backups, and `api_search` in the cPanel documentation.

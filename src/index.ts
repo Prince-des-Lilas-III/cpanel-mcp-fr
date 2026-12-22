@@ -7,6 +7,7 @@ import { CpanelClient } from "./cpanel.js";
 import { buildServer } from "./server.js";
 import { loadSettings } from "./settings.js";
 import { MailService } from "./mail.js";
+import { DavService } from "./dav.js";
 import { Context } from "./tools.js";
 import { runRemote, remoteSetup, remoteStatus, remoteRevoke, remoteAllow, remoteKeyCreate, remoteKeyRevoke, remoteClientCreate } from "./cli.js";
 
@@ -22,7 +23,7 @@ async function main() {
   cfg.fileDenyPatterns.push(...settings.files.deny.map((p) => p.toLowerCase()));
   for (const w of settings.warnings) console.error(`[cpanel-mcp-fr] warning: ${w}`);
   const client = new CpanelClient(cfg);
-  const ctx: Context = { client, cfg, settings, mail: new MailService(settings, client, cfg.host) };
+  const ctx: Context = { client, cfg, settings, mail: new MailService(settings, client, cfg.host), dav: new DavService(settings, cfg.host) };
   const { server, detection, tools } = await buildServer(ctx);
   console.error(
     `[cpanel-mcp-fr] ${tools.length} tool(s) available on ${cfg.host}` + (detection.problem ? ` — ${detection.problem}` : "")

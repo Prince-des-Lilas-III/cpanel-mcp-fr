@@ -13,6 +13,7 @@ import { buildServer, Detected, VERSION } from "./server.js";
 import { detect } from "./detection.js";
 import { loadSettings, ANTHROPIC_IP_RANGE, Settings, REDIRECT_PRESETS, SPECIAL_REDIRECTS } from "./settings.js";
 import { MailService } from "./mail.js";
+import { DavService } from "./dav.js";
 import { Context } from "./tools.js";
 import { createRemoteApp, hashPassword, RemoteState, redirectAllowed } from "./remote.js";
 
@@ -37,7 +38,7 @@ export async function runRemote() {
   cfg.fileDenyPatterns.push(...settings.files.deny.map((p) => p.toLowerCase()), ...selfDenyPatterns(settings));
 
   const client = new CpanelClient(cfg);
-  const ctx: Context = { client, cfg, settings, mail: new MailService(settings, client, cfg.host) };
+  const ctx: Context = { client, cfg, settings, mail: new MailService(settings, client, cfg.host), dav: new DavService(settings, cfg.host) };
 
   // Detection once at start (after the settings are checked), refreshed every 6 hours.
   let detected: Detected | undefined;

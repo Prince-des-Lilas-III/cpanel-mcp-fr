@@ -1,6 +1,6 @@
 {
   "name": "cpanel-mcp-fr",
-  "version": "0.18.1",
+  "version": "0.19.0",
   "description": "Read-only, safety-first MCP server for cPanel (UAPI). Detects which features your host enables and only exposes those tools.",
   "mcpName": "io.github.Prince-des-Lilas-III/cpanel-mcp-fr",
   "type": "module",
@@ -14,7 +14,9 @@
     "README.fr.md",
     "LICENSE",
     "config.example.json",
-    "app.cjs"
+    "app.cjs",
+    "CHANGELOG.md",
+    "SECURITY.md"
   ],
   "scripts": {
     "build": "tsc",

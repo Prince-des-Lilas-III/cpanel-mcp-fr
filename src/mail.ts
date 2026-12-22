@@ -20,6 +20,8 @@ export interface ImapLike {
   fetch(range: string, query: Record<string, unknown>, opts?: { uid?: boolean }): AsyncIterable<any>;
   fetchOne(range: string, query: Record<string, unknown>, opts?: { uid?: boolean }): Promise<any>;
   download(range: string, part?: string, opts?: { uid?: boolean; maxBytes?: number }): Promise<{ content?: Readable; meta?: any }>;
+  list?(): Promise<{ path: string; name?: string; flags?: Set<string>; specialUse?: string; subscribed?: boolean }[]>;
+  status?(path: string, query: Record<string, boolean>): Promise<{ messages?: number; unseen?: number }>;
 }
 export type ImapFactory = (o: { host: string; port: number; secure: boolean; user: string; pass: string }) => ImapLike;
 
@@ -164,6 +166,43 @@ export class MailService {
     } catch { /* fall back to the cPanel host */ }
     this.hostCache.set(a.address, r);
     return r;
+  }
+
+  /** Folders of a mailbox with their message counts (STATUS, read-only: no folder is opened for writing). */
+  async listFolders(o: { address: string; counts: boolean }) {
+    return this.withClient(o.address, async (c) => {
+      if (!c.list) throw new CpanelError("This IMAP client cannot list folders.", "api");
+      const folders = await c.list();
+      const out = [];
+      for (const f of folders) {
+        if (f.flags?.has("\\Noselect") || f.flags?.has("\\NonExistent")) continue;
+        let counts: { messages?: number; unseen?: number } = {};
+        if (o.counts && c.status) {
+          try { counts = await c.status(f.path, { messages: true, unseen: true }); } catch { /* folder not readable */ }
+        }
+        out.push({ folder: f.path, special: f.specialUse?.replace(/^\\/, "").toLowerCase(), messages: counts.messages, unread: counts.unseen });
+      }
+      return { address: this.account(o.address).address, folders: out };
+    });
+  }
+
+  private async withClient<T>(address: string, fn: (c: ImapLike) => Promise<T>): Promise<T> {
+    const a = this.account(address);
+    const { host, port } = await this.imapServer(a);
+    const client = this.factory({ host, port, secure: port !== 143, user: a.address, pass: a.password });
+    try {
+      await client.connect();
+    } catch (e) {
+      const m = (e as any)?.authenticationFailed || /auth/i.test(String((e as Error).message))
+        ? `IMAP login refused for ${a.address} (check the password in the settings file).`
+        : `Cannot connect to IMAP server ${host}:${port} (${(e as Error).message}).`;
+      throw new CpanelError(m, "api");
+    }
+    try {
+      return await fn(client);
+    } finally {
+      await client.logout().catch(() => undefined);
+    }
   }
 
   private async withMailbox<T>(address: string, folder: string, fn: (c: ImapLike) => Promise<T>): Promise<T> {

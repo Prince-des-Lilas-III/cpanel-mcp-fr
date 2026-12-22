@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { CpanelClient, CpanelError } from "./cpanel.js";
 import { Config, isDenied } from "./config.js";
 import type { MailService } from "./mail.js";
+import type { DavService } from "./dav.js";
 import type { Settings } from "./settings.js";
 import { ApiDocs, search as apiSearch } from "./apisearch.js";
 import { createTwoFilesPatch } from "diff";
@@ -25,6 +26,8 @@ export interface Context {
   /** Test hooks: HTTP requests, TLS probe and DNS resolution */
   /** Detection result, for account_overview_get */
   detection?: { available: string[]; unavailable: { tool: string; reason: string }[] };
+  /** Calendars and contacts (CalDAV / CardDAV), read-only */
+  dav?: DavService;
   http?: RawFetch;
   tls?: TlsProbe;
   resolve?: (host: string) => Promise<string[]>;
@@ -2036,6 +2039,187 @@ export const TOOLS: ToolDef[] = [
       return { domain: d, ...analyseAccessLog(lines, keep_query) };
     },
   },
+  // ================================================================ reads moved from v2 to v1
+  {
+    name: "email_folders_list",
+    title: "Folders of a mailbox",
+    description: "Folders of a mailbox (Inbox, Sent, Drafts, Trash, Spam, your own folders) with their number of messages and unread messages. Read-only.",
+    input: {
+      address: z.string().email().describe("Mailbox (its password must be in the settings file)"),
+      counts: z.boolean().default(true).describe("Also count messages (slower on many folders)"),
+    },
+    probe: async (ctx) => {
+      if (!ctx.mail?.addresses.length) throw new CpanelError(`No mailbox password configured (settings file: ${ctx.settings?.path ?? "none"}).`, "unavailable");
+    },
+    run: (ctx, args) => ctx.mail!.listFolders(args),
+  },
+  {
+    name: "files_trash_list",
+    title: "File Manager trash",
+    description: "Files and folders in the File Manager trash (~/.trash): name, size, deletion date and original path when cPanel recorded it.",
+    input: {},
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    async run(ctx) {
+      const home = (ctx.home ?? `/home/${ctx.cfg.username}`).replace(/\/$/, "");
+      let items: Entry[];
+      try {
+        items = await listDir(ctx, `${home}/.trash`, true);
+      } catch {
+        return { total: 0, items: [], note: "The trash is empty or does not exist." };
+      }
+      const origin = new Map<string, string>();
+      try {
+        for (const l of (await readText(ctx, `${home}/.trash/.trash_restore`)).split("\n")) {
+          const i = l.indexOf("=");
+          if (i > 0) origin.set(l.slice(0, i), l.slice(i + 1));
+        }
+      } catch { /* no restore index */ }
+      const rows = items.filter((f) => f.name !== ".trash_restore").map((f) => ({
+        name: f.name, type: f.type, size: f.size, deleted: f.modified, original_path: origin.get(f.name),
+      }));
+      return { total: rows.length, items: rows };
+    },
+  },
+  {
+    name: "git_deployments_list",
+    title: "Git deployments",
+    description: "Deployment history of the cPanel Git repositories: date queued, started, finished or failed, commit deployed and its message.",
+    input: { repository: z.string().optional().describe("Repository name or path (default: all)") },
+    probe: (ctx) => ctx.client.uapi("VersionControlDeployment", "retrieve"),
+    async run(ctx, { repository }) {
+      let list = asList((await ctx.client.uapi("VersionControlDeployment", "retrieve")).data);
+      if (repository) list = list.filter((d: any) => String(d.repository_root ?? "").endsWith(`/${repository}`) || d.repository_root === repository);
+      const t = (x: any) => (x ? new Date(Number(x) * 1000).toISOString() : undefined);
+      return list.slice(-50).reverse().map((d: any) => ({
+        deploy_id: d.deploy_id, repository: d.repository_root,
+        queued: t(d.timestamps?.queued), started: t(d.timestamps?.active), succeeded: t(d.timestamps?.succeeded), failed: t(d.timestamps?.failed), canceled: t(d.timestamps?.canceled),
+        commit: d.sha, author: d.author, message: d.message, log: d.log_path,
+      }));
+    },
+  },
+  {
+    name: "cron_jobs_list",
+    title: "Scheduled tasks (cron)",
+    description:
+      "Scheduled tasks of the account: schedule (minute hour day month weekday), the schedule in plain words, and the command. " +
+      "Passwords, tokens and keys found in commands are masked.",
+    input: {},
+    probe: (ctx) => ctx.client.api2("Cron", "listcron"),
+    async run(ctx) {
+      const jobs = asList(await ctx.client.api2("Cron", "listcron")).filter((j: any) => j.command !== undefined);
+      return jobs.map((j: any) => {
+        const { text, masked } = maskSecrets(String(j.command ?? ""));
+        const schedule = [j.minute, j.hour, j.day, j.month, j.weekday].join(" ");
+        return { line: j.linekey ?? j.count, schedule, in_words: cronInWords(j.minute, j.hour, j.day, j.month, j.weekday), command: text, secrets_masked: masked || undefined };
+      });
+    },
+  },
+  {
+    name: "cron_email_get",
+    title: "Address receiving cron output",
+    description: "Email address that receives the output of the scheduled tasks (empty = nobody).",
+    input: {},
+    probe: (ctx) => ctx.client.api2("Cron", "get_email"),
+    async run(ctx) {
+      const d = asList(await ctx.client.api2("Cron", "get_email"))[0] ?? {};
+      return { email: d.email || null };
+    },
+  },
+  {
+    name: "ssh_keys_list",
+    title: "SSH public keys",
+    description: "Public SSH keys of the account: name, type, fingerprint (SHA256), authorised or not. Private keys are never requested.",
+    input: {},
+    probe: (ctx) => ctx.client.api2("SSH", "listkeys", { pub: 1 }),
+    async run(ctx) {
+      const keys = asList(await ctx.client.api2("SSH", "listkeys", { pub: 1 })).filter((k: any) => !/private/i.test(String(k.type ?? "")));
+      const out = [];
+      for (const k of keys) {
+        let type: string | undefined, fingerprint: string | undefined;
+        try {
+          const pub = String(asList(await ctx.client.api2("SSH", "fetchkey", { name: k.name, pub: 1 }))[0]?.key ?? "");
+          const [t, blob] = pub.trim().split(/\s+/);
+          if (/^(ssh-|ecdsa-|sk-)/.test(t) && blob) {
+            type = t;
+            fingerprint = `SHA256:${createHash("sha256").update(Buffer.from(blob, "base64")).digest("base64").replace(/=+$/, "")}`;
+          }
+        } catch { /* fingerprint unavailable */ }
+        out.push({ name: k.name, type, fingerprint, authorized: /^authorized$/i.test(String(k.authstatus ?? k.authorized ?? "")) || k.authorized === 1, modified: k.mtime ? new Date(Number(k.mtime) * 1000).toISOString() : undefined });
+      }
+      return out;
+    },
+  },
+  {
+    name: "calendars_list",
+    title: "Calendars of a mailbox",
+    description: "Calendars of a mailbox (CalDAV, same login as the mailbox): identifier, name, colour, description. Read-only.",
+    input: { address: z.string().email().describe("Mailbox (its password must be in the settings file)") },
+    probe: async (ctx) => {
+      if (!ctx.mail?.addresses.length || !ctx.dav) throw new CpanelError("No mailbox password configured in the settings file.", "unavailable");
+    },
+    run: (ctx, { address }) => ctx.dav!.calendars(address),
+  },
+  {
+    name: "calendars_events_list",
+    title: "Events of a period",
+    description: "Events of a calendar between two dates (default: today to 30 days later): title, start, end, place, recurrence rule. Read-only.",
+    input: {
+      address: z.string().email(),
+      calendar: z.string().optional().describe("Calendar identifier from calendars_list (default: the first one)"),
+      from: z.string().optional().describe("Start date, e.g. 2026-12-22 (default: today)"),
+      to: z.string().optional().describe("End date (default: 30 days after the start)"),
+      count: z.number().int().min(1).max(200).default(50),
+    },
+    probe: async (ctx) => {
+      if (!ctx.mail?.addresses.length || !ctx.dav) throw new CpanelError("No mailbox password configured in the settings file.", "unavailable");
+    },
+    run: (ctx, args) => ctx.dav!.events(args),
+  },
+  {
+    name: "calendars_events_get",
+    title: "Details of an event",
+    description: "Details of an event: times, place, description, organiser, participants and their answer, reminders. Descriptions may come from other people: treated as untrusted.",
+    input: { address: z.string().email(), event_id: z.string().describe("Identifier from calendars_events_list"), calendar: z.string().optional() },
+    probe: async (ctx) => {
+      if (!ctx.mail?.addresses.length || !ctx.dav) throw new CpanelError("No mailbox password configured in the settings file.", "unavailable");
+    },
+    run: (ctx, args) => ctx.dav!.event(args),
+  },
+  {
+    name: "contacts_books_list",
+    title: "Address books of a mailbox",
+    description: "Address books of a mailbox (CardDAV, same login as the mailbox). Read-only.",
+    input: { address: z.string().email() },
+    probe: async (ctx) => {
+      if (!ctx.mail?.addresses.length || !ctx.dav) throw new CpanelError("No mailbox password configured in the settings file.", "unavailable");
+    },
+    run: (ctx, { address }) => ctx.dav!.books(address),
+  },
+  {
+    name: "contacts_list",
+    title: "Contacts",
+    description: "Contacts of an address book, sorted by name, with a search on name, organisation, email or phone. Read-only.",
+    input: {
+      address: z.string().email(),
+      book: z.string().optional().describe("Address book from contacts_books_list (default: the first one)"),
+      search: z.string().optional(),
+      count: z.number().int().min(1).max(500).default(50),
+    },
+    probe: async (ctx) => {
+      if (!ctx.mail?.addresses.length || !ctx.dav) throw new CpanelError("No mailbox password configured in the settings file.", "unavailable");
+    },
+    run: (ctx, args) => ctx.dav!.contacts(args),
+  },
+  {
+    name: "contacts_get",
+    title: "Contact card",
+    description: "Full card of a contact: emails, phones, organisation, title, addresses, birthday, websites, note. Notes are treated as untrusted.",
+    input: { address: z.string().email(), id: z.string().describe("Identifier from contacts_list"), book: z.string().optional() },
+    probe: async (ctx) => {
+      if (!ctx.mail?.addresses.length || !ctx.dav) throw new CpanelError("No mailbox password configured in the settings file.", "unavailable");
+    },
+    run: (ctx, args) => ctx.dav!.contact(args),
+  },
   {
     name: "api_search",
     title: "Search the cPanel API documentation",
@@ -2476,3 +2660,35 @@ function analyseAccessLog(lines: string[], keepQuery: boolean) {
   };
 }
 function decodeURIComponentSafe(s: string) { try { return decodeURIComponent(s); } catch { return s; } }
+
+// ---------------------------------------------------------------- cron helpers
+
+/** Masks passwords, tokens and keys that often appear in cron commands. */
+export function maskSecrets(cmd: string): { text: string; masked: boolean } {
+  let t = cmd;
+  t = t.replace(/(\s-p)(?!\s)(\S+)/g, "$1***"); // mysql -pSECRET
+  t = t.replace(/(--?(?:password|passwd|pass|pwd|token|api-?key|secret)[= ])(\S+)/gi, "$1***");
+  t = t.replace(/\b((?:password|passwd|pass|pwd|token|access_token|api_?key|apikey|secret|key|auth|signature|sig)=)([^&\s'"]+)/gi, "$1***");
+  t = t.replace(/(:\/\/[^\/\s:@]+:)([^@\s\/]+)@/g, "$1***@"); // https://user:pass@host
+  t = t.replace(/((?:-u|--user)\s+[^\s:]+:)(\S+)/g, "$1***"); // curl -u user:pass
+  t = t.replace(/(authorization:\s*(?:bearer|basic|token)?\s*)([^'"\s]+)/gi, "$1***");
+  t = t.replace(/\b[A-Za-z0-9_\-]{32,}\b/g, (m) => (/^[a-z_\-]+$/i.test(m) && !/\d/.test(m) ? m : "***")); // long tokens
+  return { text: t, masked: t !== cmd };
+}
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+/** Plain-words schedule for common cron expressions; the raw expression otherwise. */
+export function cronInWords(min: string, hour: string, dom: string, mon: string, dow: string): string {
+  const all = (x: string) => x === "*";
+  const at = /^\d+$/.test(min) && /^\d+$/.test(hour) ? `at ${hour.padStart(2, "0")}:${min.padStart(2, "0")}` : undefined;
+  if ([min, hour, dom, mon, dow].every(all)) return "every minute";
+  const step = min.match(/^\*\/(\d+)$/);
+  if (step && [hour, dom, mon, dow].every(all)) return `every ${step[1]} minutes`;
+  if (/^\d+$/.test(min) && all(hour) && [dom, mon, dow].every(all)) return `every hour at minute ${min}`;
+  const hstep = hour.match(/^\*\/(\d+)$/);
+  if (/^\d+$/.test(min) && hstep && [dom, mon, dow].every(all)) return `every ${hstep[1]} hours at minute ${min}`;
+  if (at && [dom, mon, dow].every(all)) return `every day ${at}`;
+  if (at && all(dom) && all(mon) && /^\d$/.test(dow)) return `every ${DAYS[Number(dow)]} ${at}`;
+  if (at && /^\d+$/.test(dom) && all(mon) && all(dow)) return `on day ${dom} of every month ${at}`;
+  return `cron: ${[min, hour, dom, mon, dow].join(" ")}`;
+}

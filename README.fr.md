@@ -105,7 +105,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── files_permissions_set ........ [v2] path, mode, confirm : Change les droits (ex. 644, 755) ; refuse 777 et les droits d'écriture pour tous sauf confirmation
 │   ├── files_delete ................. [v2] path, confirm : Met un fichier ou dossier à la corbeille de cPanel ; jamais de suppression définitive
 │   ├── trash
-│   │   ├── files_trash_list ......... [v2] Contenu de la corbeille : nom, chemin d'origine, date de suppression
+│   │   ├── files_trash_list ......... Contenu de la corbeille du gestionnaire de fichiers : nom, taille, date de suppression, chemin d'origine quand cPanel l'a noté
 │   │   └── files_trash_restore ...... [v2] name : Restaure un élément de la corbeille à son emplacement d'origine
 │   ├── archives
 │   │   ├── files_archives_create .... [v2] paths, archive, format : Copie des fichiers ou dossiers dans une archive compressée sur le compte ; n'écrase jamais une archive existante
@@ -134,7 +134,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   │   ├── ssh_access_add ........... [idée] ip, comment, current_ip : Autorise une IP ; refuse si la limite est atteinte (indique laquelle retirer). Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
 │   │   └── ssh_access_remove ........ [idée] ip : Retire une IP autorisée. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
 │   ├── keys
-│   │   ├── ssh_keys_list ............ [v2] Clés publiques : nom, type, taille, empreinte, autorisée ou non ; jamais de clé privée
+│   │   ├── ssh_keys_list ............ Clés publiques : nom, type, empreinte SHA256, autorisée ou non ; aucune clé privée n'est jamais demandée (API2 de cPanel)
 │   │   ├── ssh_keys_import .......... [v2] name, public_key : Importe une clé publique ; refuse tout texte qui ressemble à une clé privée
 │   │   ├── ssh_keys_authorize ....... [v2] name : Autorise une clé à se connecter. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
 │   │   ├── ssh_keys_deauthorize ..... [v2] name : Retire l'autorisation d'une clé
@@ -153,12 +153,12 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   └── terminal_history ............. [v2] limit : Journal local de toutes les saisies : date, session, texte, confirmée ou refusée
 ├── cron                          (créer ou modifier une tâche est confirmé par l'utilisateur)
 │   ├── jobs
-│   │   ├── cron_jobs_list ........... [v2] Tâches planifiées : commande, planning (minute heure jour mois jour-de-semaine), planning en clair, prochaine exécution
+│   │   ├── cron_jobs_list ........... Tâches planifiées : planning (minute heure jour mois jour-de-semaine), planning en clair, commande ; mots de passe, jetons et clés masqués dans les commandes (API2 de cPanel)
 │   │   ├── cron_jobs_create ......... [v2] command, minute, hour, day, month, weekday, preset : Crée une tâche planifiée ; la commande et son planning sont montrés à l'utilisateur. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
 │   │   ├── cron_jobs_modify ......... [v2] job_key, command, minute, hour, day, month, weekday, preset : Modifie la commande ou le planning d'une tâche ; l'avant et l'après sont montrés à l'utilisateur. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
 │   │   └── cron_jobs_delete ......... [v2] job_key : Supprime une tâche planifiée. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
 │   └── email
-│       ├── cron_email_get ........... [v2] Adresse qui reçoit par e-mail la sortie des tâches planifiées
+│       ├── cron_email_get ........... Adresse qui reçoit par e-mail la sortie des tâches planifiées (vide = personne) (API2 de cPanel)
 │       └── cron_email_set ........... [v2] email : Change cette adresse (vide = aucun e-mail)
 ├── git
 │   ├── git_repositories_list ........ Dépôts Git™ Version Control et déploiements
@@ -167,7 +167,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── git_repositories_pull ........ [v2] repository : Met à jour le dépôt depuis le dépôt distant
 │   ├── git_repositories_delete ...... [v2] repository, confirm : Retire le dépôt de la gestion cPanel (les fichiers restent)
 │   └── deployments
-│       ├── git_deployments_list ..... [v2] repository : Historique des déploiements : date, état, journal
+│       ├── git_deployments_list ..... repository : Historique des déploiements : mis en file, démarré, réussi ou échoué, commit déployé et son message
 │       ├── git_deployments_run ...... [v2] repository, confirm : Lance le déploiement décrit par .cpanel.yml
 │       └── git_deployments_rollback ... [v2] repository, target : Revient au déploiement précédent d'un dépôt (commit déployé avant) ou, à défaut, restaure le dossier depuis une sauvegarde ; uniquement si un état restaurable existe ; instantané website_snapshot_take avant, comparaison après. Confirmation demandée à l'utilisateur dans son client.
 ├── email
@@ -221,7 +221,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── attachments
 │   │   └── email_attachments_get .... address, uid, part, folder : Enregistre une pièce jointe sur cet ordinateur et renvoie son chemin, nom, type, taille et SHA-256 ; le contenu n'est ni lu ni transmis
 │   ├── folders
-│   │   ├── email_folders_list ....... [v2] address : Dossiers, nombre de messages, non lus
+│   │   ├── email_folders_list ....... address, counts : Dossiers d'une boîte (réception, envoyés, brouillons, corbeille, spam, tes dossiers) avec nombre de messages et de non lus ; lecture seule
 │   │   ├── email_folders_create ..... [v2] address, name, parent : Crée un dossier
 │   │   ├── email_folders_rename ..... [v2] address, folder, new_name : Renomme un dossier
 │   │   └── email_folders_delete ..... [v2] address, folder, confirm : Supprime un dossier (vide uniquement, sauf confirmation)
@@ -248,14 +248,14 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │       ├── email_delivery_trace ..... address : Chemin que suivrait un message vers une adresse (boîte, redirections, filtres, serveur distant)
 │       └── email_delivery_search .... [idée] sender, recipient, since, status : Recherche dans le journal des envois et réceptions : remis, refusé, en attente, avec la raison (à vérifier : pas de module UAPI EmailTrack, peut-être API2)
 ├── calendars                     (CalDAV, mêmes identifiants que la boîte)
-│   ├── calendars_list ............... [v2] address : Calendriers d'une boîte : nom, couleur, nombre d'événements
+│   ├── calendars_list ............... address : Calendriers d'une boîte (CalDAV) : identifiant, nom, couleur, description ; lecture seule
 │   ├── calendars_create ............. [v2] address, name, color : Crée un calendrier
 │   ├── calendars_delete ............. [v2] address, calendar, confirm : Supprime un calendrier et ses événements
 │   ├── calendars_delegates_list ..... Calendriers partagés avec d'autres utilisateurs du compte (lecture ou modification)
 │   ├── calendars_delegates_set ...... [v2] address, delegate, access : Partage un calendrier avec une autre boîte, change ou retire le partage
 │   └── events
-│       ├── calendars_events_list .... [v2] address, calendar, from, to : Événements d'une période
-│       ├── calendars_events_get ..... [v2] address, calendar, event_id : Détail d'un événement : horaires, lieu, description, participants, rappels
+│       ├── calendars_events_list .... address, calendar, from, to, count : Événements entre deux dates (par défaut : aujourd'hui → 30 jours) : titre, début, fin, lieu, règle de répétition ; lecture seule
+│       ├── calendars_events_get ..... address, event_id, calendar : Détail d'un événement : horaires, lieu, description, organisateur, participants et leur réponse, rappels ; descriptions traitées comme non fiables
 │       ├── calendars_events_create ... [v2] address, calendar, title, start, end, all_day, location, description, attendees, reminder_minutes : Crée un événement
 │       ├── calendars_events_modify ... [v2] address, calendar, event_id, title, start, end, location, description, attendees : Modifie un événement (seuls les champs donnés changent)
 │       └── calendars_events_delete ... [v2] address, calendar, event_id, confirm : Supprime un événement
@@ -364,9 +364,9 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   └── audit_security_get ........... Risques classés par gravité : certificats expirés ou proches, AutoSSL, MySQL distant ouvert à tous, ModSecurity désactivé, PHP en fin de vie, FTP anonyme, SPF/DKIM, liste des fichiers visible, dernière connexion. Une vérification impossible est signalée sans bloquer les autres
 ├── contacts                      (CardDAV, mêmes identifiants que la boîte)
 │   ├── contacts_settings_get ........ Adresses CalDAV et CardDAV pour connecter un téléphone ou un logiciel de messagerie, carnet partagé activé ou non (aucun mot de passe affiché)
-│   ├── contacts_books_list .......... [v2] address : Carnets d'adresses d'une boîte
-│   ├── contacts_list ................ [v2] address, book, search, count : Contacts d'un carnet, avec recherche
-│   ├── contacts_get ................. [v2] address, id : Fiche complète d'un contact
+│   ├── contacts_books_list .......... address : Carnets d'adresses d'une boîte (CardDAV) ; lecture seule
+│   ├── contacts_list ................ address, book, search, count : Contacts d'un carnet, triés par nom, avec recherche sur nom, organisation, adresse ou téléphone ; lecture seule
+│   ├── contacts_get ................. address, id, book : Fiche complète : adresses, téléphones, organisation, fonction, adresses postales, anniversaire, sites, note (notes traitées comme non fiables)
 │   ├── contacts_create .............. [v2] address, name, email, phone, note : Ajoute un contact
 │   ├── contacts_modify .............. [v2] address, id, fields : Modifie un contact
 │   └── contacts_delete .............. [v2] address, id : Supprime un contact. Confirmation demandée à l'utilisateur dans son client.
@@ -433,6 +433,12 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 | `logs_archives_list`, `logs_settings_get`, `logs_phperrors_list` | `LogManager::list_archives`, `get_settings`, `list_error_logs` |
 | `backups_restore_list`, `backups_restore_find` | `Restore::directory_listing`, `Restore::query_file_info` |
 | `nodejs_apps_list` | `PassengerApps::list_applications` |
+| `email_folders_list` | IMAP `LIST` / `STATUS` (mot de passe de la boîte dans le fichier de paramétrage) |
+| `files_trash_list` | `Fileman::list_files` sur `~/.trash` |
+| `git_deployments_list` | `VersionControlDeployment::retrieve` |
+| `cron_jobs_list`, `cron_email_get` | API 2 `Cron::listcron`, `Cron::get_email` |
+| `ssh_keys_list` | API 2 `SSH::listkeys`, `SSH::fetchkey` (clés publiques seulement) |
+| `calendars_*`, `contacts_*` | CalDAV / CardDAV `PROPFIND` et `REPORT` sur le serveur d'agenda de cPanel (port 2080) |
 | `account_overview_get` | `Variables`, `Quota`, `DomainInfo`, `LangPHP`, `PassengerApps`, `Mysql` |
 | `output_page_get` | aucune (pages d'un résultat précédent, gardées 10 minutes en mémoire) |
 | `files_search`, `files_compare`, `security_permissions_list`, `website_structure_get`, `wordpress_*` | `Fileman::list_files`, `Fileman::get_file_content` (deny list applied) |
@@ -555,6 +561,7 @@ Vous pouvez choisir un autre emplacement avec la variable d'environnement `CPANE
 
 - Le serveur IMAP est trouvé automatiquement via cPanel. Si besoin, ajoutez `"imap_host"` et `"imap_port"` à un compte.
 - Les pièces jointes récupérées avec `email_attachments_get` sont enregistrées dans `~/Downloads/cpanel-mcp-fr/<adresse>/<dossier>-<uid>/` (sans jamais écraser un fichier existant). Changez ce dossier avec `"mail": { "attachments_dir": "…" }` et la taille maximale (25 Mo par défaut) avec `"max_attachment_bytes"`. Le contenu des fichiers n'est jamais lu ni transmis à l'IA.
+- Les calendriers et contacts utilisent le même mot de passe de boîte, sur le serveur d'agenda de cPanel (`https://<hôte cPanel>:2080`). S'il est ailleurs, ajoutez `"dav_host"` et `"dav_port"` à la boîte dans le fichier de paramétrage.
 - Les résultats de plus de 60 000 caractères sont découpés en pages, lues avec `output_page_get`. Les pages restent en mémoire (jamais sur disque) 10 minutes, réservées au client qui a fait la demande. Réglez la durée avec `"pagination": { "ttl_minutes": 5 }` (1 à 60), ou coupez la pagination avec `"pagination": { "enabled": false }` : les résultats trop longs sont alors simplement tronqués et l'outil `output_page_get` disparaît.
 - `files.deny` ajoute des motifs de chemin jamais listés ni lus (comme `CPANEL_FILE_DENY`).
 - **Protégez le fichier** : sous macOS/Linux, lancez `chmod 600 ~/.config/cpanel-mcp-fr/config.json` (le serveur vous prévient sinon). Sous Windows, gardez-le dans votre profil utilisateur.

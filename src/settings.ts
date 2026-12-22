@@ -8,6 +8,9 @@ export interface MailAccount {
   password: string;
   imap_host?: string;
   imap_port?: number;
+  /** Calendar/contacts server (default: the cPanel host, port 2080) */
+  dav_host?: string;
+  dav_port?: number;
 }
 
 export interface Settings {
@@ -118,6 +121,8 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
         password: a.password,
         imap_host: typeof a.imap_host === "string" ? a.imap_host : undefined,
         imap_port: Number.isInteger(a.imap_port) ? a.imap_port : undefined,
+        dav_host: typeof a.dav_host === "string" ? a.dav_host : undefined,
+        dav_port: Number.isInteger(a.dav_port) ? a.dav_port : undefined,
       });
     } else {
       s.warnings.push("A mail account in the settings file is missing 'address' or 'password' and was ignored.");

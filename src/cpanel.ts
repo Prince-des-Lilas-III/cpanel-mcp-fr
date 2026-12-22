@@ -1,4 +1,4 @@
-// Minimal UAPI client: token authentication, read-only GET calls.
+// Minimal cPanel client (UAPI and API 2): token authentication, read-only GET calls.
 import type { Config } from "./config.js";
 
 export class CpanelError extends Error {
@@ -33,7 +33,31 @@ export class CpanelClient {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));
     const url = `${this.baseUrl}/execute/${module}/${func}${qs.size ? `?${qs}` : ""}`;
+    const { res, body } = await this.get(url, module, func);
+    // UAPI wraps results in { result: {...} } (some versions return the inner object directly)
+    const r = body?.result ?? body;
+    if (r?.status === 1 || r?.status === "1") {
+      return { data: r.data, messages: r.messages ?? null, warnings: r.warnings ?? null, metadata: r.metadata ?? {} };
+    }
+    const err = [...(r?.errors ?? []), body?.error].filter(Boolean).join(" ") || `HTTP ${res.status}`;
+    throw new CpanelError(`${module}::${func} failed: ${err}`, UNAVAILABLE.test(err) || res.status === 404 ? "unavailable" : "api", module, func);
+  }
 
+  /** cPanel API 2 (older API): needed for cron jobs and SSH keys, which UAPI does not cover. Read calls only. */
+  async api2<T = any>(module: string, func: string, params: Record<string, string | number | undefined> = {}): Promise<T> {
+    const qs = new URLSearchParams({
+      cpanel_jsonapi_user: this.cfg.username, cpanel_jsonapi_apiversion: "2", cpanel_jsonapi_module: module, cpanel_jsonapi_func: func,
+    });
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") qs.set(k, String(v));
+    const { res, body } = await this.get(`${this.baseUrl}/json-api/cpanel?${qs}`, module, func);
+    if (!body?.cpanelresult) throw new CpanelError(`${module}::${func} (API2): unexpected answer, API 2 not available.`, "unavailable", module, func);
+    const r = body.cpanelresult;
+    const err = r?.error ?? (r?.event?.result === 0 || r?.event?.result === "0" ? r?.event?.reason ?? "failed" : undefined) ?? body?.error;
+    if (err) throw new CpanelError(`${module}::${func} (API2) failed: ${err}`, UNAVAILABLE.test(String(err)) || res.status === 404 ? "unavailable" : "api", module, func);
+    return r?.data as T;
+  }
+
+  private async get(url: string, module: string, func: string): Promise<{ res: Response; body: any }> {
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
@@ -58,12 +82,6 @@ export class CpanelClient {
     } catch {
       throw new CpanelError(`Unexpected non-JSON answer from cPanel (HTTP ${res.status}).`, res.status === 404 ? "unavailable" : "api", module, func);
     }
-    // UAPI wraps results in { result: {...} } (some versions return the inner object directly)
-    const r = body?.result ?? body;
-    if (r?.status === 1 || r?.status === "1") {
-      return { data: r.data, messages: r.messages ?? null, warnings: r.warnings ?? null, metadata: r.metadata ?? {} };
-    }
-    const err = [...(r?.errors ?? []), body?.error].filter(Boolean).join(" ") || `HTTP ${res.status}`;
-    throw new CpanelError(`${module}::${func} failed: ${err}`, UNAVAILABLE.test(err) || res.status === 404 ? "unavailable" : "api", module, func);
+    return { res, body };
   }
 }

@@ -1,5 +1,6 @@
 // Builds the MCP server: runs detection, then registers the available tools.
 import { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { registerTerminalTools, TERMINAL_TOOLS } from "./terminal.js";
 import { registerPermissions } from "./permissions.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import { CpanelError } from "./cpanel.js";
 import { detect } from "./detection.js";
 import { Context, ToolDef } from "./tools.js";
 
-export const VERSION = "0.24.5";
+export const VERSION = "0.25.0";
 const MAX_OUTPUT = 60_000;
 
 // ---------------------------------------------------------------- pagination of long results
@@ -78,7 +79,7 @@ export async function buildServer(ctx: Context, pre?: Detected) {
       content: [{
         type: "text",
         text: render({
-          server: `cpanel-mcp-fr ${VERSION} (read-only)`,
+          server: `cpanel-mcp-fr ${VERSION} (${ctx.terminal ? "read-only tools + terminal with user approval" : "read-only"})`,
           host: ctx.cfg.host,
           settings_file: ctx.settings ? { path: ctx.settings.path, found: ctx.settings.found, mailboxes: ctx.mail?.addresses ?? [], warnings: ctx.settings.warnings } : undefined,
           ...detection,
@@ -135,6 +136,10 @@ export async function buildServer(ctx: Context, pre?: Detected) {
     return handle;
   };
   for (const t of tools) add(t);
+  if (ctx.terminal) {
+    registerTerminalTools(server, ctx, ctx.terminal, ctx.clientName ?? ((id) => id));
+    if (!ctx.detection.available.includes("terminal_command_run")) ctx.detection.available.push(...TERMINAL_TOOLS);
+  }
   // Only useful when a profile hides tools. They need a confirmation window, hence a session:
   // not in remote (stateless) mode yet.
   if (!ctx.remoteMode && (ctx.cfg.toolsets ?? ctx.settings?.toolsets)) {

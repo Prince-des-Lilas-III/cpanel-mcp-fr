@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.25.0 — 2026-12-22
+
+### Added
+- Terminal (v2, remote mode, off by default: `"terminal": { "enabled": true }`): `terminal_command_run`, `terminal_history_list`, `terminal_permissions_revoke`. The user approves on a page of the connector (`/approve/…`) protected by the owner password, with the same attempt limits as the consent page; works with every assistant. Read commands without risk: asked the first time only. Other commands: for the command or a chosen duration (15 min to 24 h) per assistant. Commands touching the connector: every time. The approved command is the one run (the AI only sends the approval id). Secrets masked in the output, minimal environment, time limit, capped output, log without output (mode 600).
+
 ## 0.24.5 — 2026-12-22
 
 ### Fixed

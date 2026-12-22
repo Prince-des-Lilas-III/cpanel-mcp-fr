@@ -3,6 +3,7 @@
 //   cpanel-mcp-fr remote-setup    set the public address and the owner password (asked in the terminal, hidden)
 //   cpanel-mcp-fr remote-status   list the approved connections
 //   cpanel-mcp-fr remote-revoke   disconnect every client (they must be approved again)
+import { TerminalService } from "./terminal.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -53,7 +54,13 @@ export async function runRemote() {
   };
 
   const state = new RemoteState(settings.remote.statePath);
-  const { app, resource } = createRemoteApp({ rs: settings.remote, state, makeServer });
+  ctx.clientName = (id) => state.clientName(id);
+  if (settings.terminal.enabled) {
+    if (!settings.remote.publicUrl) throw new Error("remote.public_url is missing. Run: cpanel-mcp-fr remote-setup");
+    ctx.terminal = new TerminalService(ctx, settings.remote.publicUrl, dirname(settings.remote.statePath));
+    say(`terminal enabled: every command needs the owner's approval on ${settings.remote.publicUrl}/approve/…`);
+  }
+  const { app, resource } = createRemoteApp({ rs: settings.remote, state, makeServer, terminal: ctx.terminal });
   detected = await detect(ctx);
   say(`${detected.tools.length} tool(s) available on ${cfg.host}` + (detected.detection.problem ? ` — ${detected.detection.problem}` : ""));
   const port = Number(process.env.PORT ?? settings.remote.port);

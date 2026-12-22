@@ -142,7 +142,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   └── commands
 │       ├── ssh_commands_run ......... [v2] command, cwd, timeout_s : Exécute une commande sur le serveur. Chaque commande est montrée telle quelle et confirmée par l'utilisateur avant de partir ; sans client capable de demander cette confirmation, l'outil refuse. Clé privée lue localement, empreinte du serveur vérifiée, sortie tronquée.
 │       └── ssh_commands_history ..... [v2] limit : Journal local des commandes : date, commande, confirmée ou refusée, code de sortie
-├── terminal                      (shell qui garde son état, via SSH ; chaque saisie est confirmée par l'utilisateur)
+├── terminal                      (commandes sur le serveur (mode distant, désactivé par défaut). L'utilisateur les autorise sur une page du connecteur protégée par le mot de passe du propriétaire : commandes de lecture sans risque une seule fois, les autres pour la commande ou une durée choisie, tout ce qui touche le connecteur à chaque fois ; secrets masqués. Sessions qui gardent leur état : plus tard (SSH))
 │   ├── sessions
 │   │   ├── terminal_sessions_open ... [v2] cwd, idle_timeout_min : Ouvre une session shell sur le serveur ; fermée automatiquement après une période d'inactivité. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
 │   │   ├── terminal_sessions_list ... [v2] Sessions ouvertes : identifiant, dossier courant, ouverture, dernière activité
@@ -150,7 +150,9 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   │   ├── terminal_sessions_read ... [v2] session_id, wait_ms : Lit la sortie apparue depuis la dernière lecture (tronquée si très longue)
 │   │   ├── terminal_sessions_interrupt ... [v2] session_id : Interrompt la commande en cours (Ctrl+C)
 │   │   └── terminal_sessions_close ... [v2] session_id : Ferme la session
-│   └── terminal_history ............. [v2] limit : Journal local de toutes les saisies : date, session, texte, confirmée ou refusée
+│   ├── terminal_command_run ......... [v2] command, cwd, reason, timeout_seconds, approval_id : Lance une commande bash dans un dossier du compte. Si une autorisation est nécessaire, renvoie un lien à ouvrir par l'utilisateur ; l'IA relance ensuite avec approval_id seulement, et c'est la commande affichée sur la page qui est lancée. Environnement minimal, délai maximal, sortie limitée et secrets masqués. Fait (0.25.0)
+│   ├── terminal_history_list ........ [v2] limit : Journal : autorisations, refus, commandes lancées avec code de sortie (jamais la sortie) ; durées en cours. Fait (0.25.0)
+│   └── terminal_permissions_revoke ... [v2] Retire toutes les durées accordées et l'accord « sans risque » : tout redemande. Sans confirmation, puisque l'accès diminue. Fait (0.25.0)
 ├── cron                          (créer ou modifier une tâche est confirmé par l'utilisateur)
 │   ├── jobs
 │   │   ├── cron_jobs_list ........... Tâches planifiées : planning (minute heure jour mois jour-de-semaine), planning en clair, commande ; mots de passe, jetons et clés masqués dans les commandes (API2 de cPanel)
@@ -796,6 +798,31 @@ Quand un profil masque des outils, l'IA peut en demander d'autres avec `permissi
 - Désactiver les demandes avec `"permission_requests": false` dans le fichier de paramétrage : `permissions_request` disparaît, `permissions_list` et `permissions_revoke` restent.
 - Pas proposé sans profil (rien à débloquer), ni en mode distant pour l'instant.
 - Les outils d'écriture (v2) utiliseront la même demande ; chaque action sensible gardera en plus sa propre confirmation.
+
+### Terminal (v2, désactivé par défaut)
+
+En mode distant, le connecteur peut lancer des commandes sur le serveur, avec **les droits de votre compte**. Une commande peut donc tout faire, y compris lire le jeton du connecteur : la protection, ce sont vos autorisations.
+
+Pour l'activer, ajoutez au fichier de paramétrage, puis redémarrez l'application :
+
+```json
+"terminal": { "enabled": true, "timeout_seconds": 60, "max_output_kb": 64 }
+```
+
+**Comment vous autorisez.** Quand une autorisation est nécessaire, l'assistant vous donne un lien vers une page de votre connecteur (`https://mcp.example.com/approve/…`). Elle affiche la commande exacte, le dossier, la raison donnée par l'IA (non vérifiée) ; vous validez avec le mot de passe du propriétaire. L'assistant relance alors avec l'identifiant de l'autorisation : c'est la commande affichée qui est lancée, pas une autre. Cela marche avec tous les assistants, même sans fenêtre de confirmation.
+
+| Commande | Ce qui est demandé |
+|---|---|
+| Lecture sans risque (`ls`, `cat`, `du`, `grep`, `find` sans `-delete`/`-exec`, `git status`/`log`/`diff`, versions de `php`/`node`…) sans opérateur du shell, sans chemin sensible ni hors du compte | La **première fois** seulement ; ensuite, plus rien |
+| Toute autre commande | Pour cette commande, **ou** pour une durée que vous choisissez (15 min, 1 h, 4 h, 24 h) pendant laquelle les autres commandes de cet assistant passent sans demander |
+| Commande qui touche le connecteur (son dossier, son paramétrage, ou qui parcourt un dossier qui les contient, comme `rm -rf ~`) | **À chaque fois**, pour cette commande seulement, quelles que soient les durées accordées |
+
+- **Secrets masqués** : le jeton cPanel, les mots de passe des boîtes mail et l'empreinte du mot de passe du propriétaire sont remplacés par `[masked]` dans ce qui revient à l'IA, ainsi que tout ce qui ressemble à un jeton cPanel.
+- **Environnement minimal** : la commande ne reçoit que `HOME`, `USER`, `PATH` et `LANG` ; délai maximal et sortie limitée.
+- **Journal** : chaque autorisation, refus et commande (sans sa sortie) est noté dans `terminal.log`, à côté du fichier des connexions ; `terminal_history_list` l'affiche.
+- **Tout retirer** : `terminal_permissions_revoke` met fin aux durées et à l'accord « sans risque ».
+- **Limite à connaître** : le classement repose sur le texte de la commande. Une commande peut cacher ce qu'elle fait (script, variables, code encodé) : elle est alors classée « à risque », mais **lisez toujours la commande** avant d'autoriser, surtout pendant une durée ouverte.
+- **Le même piège que la page d'autorisation** : n'acceptez une demande que si vous venez de demander cette action à votre assistant.
 
 ### Protection du connecteur lui-même
 

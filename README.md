@@ -144,7 +144,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   └── commands
 │       ├── ssh_commands_run ......... [v2] command, cwd, timeout_s: runs a command on the server; each command is shown as is and confirmed by the user before it runs
 │       └── ssh_commands_history ..... [v2] limit: local log of commands: date, command, confirmed or refused, exit code
-├── terminal                      (stateful shell over SSH; every input is confirmed by the user)
+├── terminal                      (commands on the server (remote mode, off by default). The user approves them on a page of the connector protected by the owner password: read commands without risk once, others for the command or a chosen duration, anything touching the connector every time; secrets masked. Sessions keeping their state: later (SSH))
 │   ├── sessions
 │   │   ├── terminal_sessions_open ... [v2] cwd, idle_timeout_min: opens a shell session on the server; closed automatically when idle. Confirmed by the user in their client
 │   │   ├── terminal_sessions_list ... [v2] open sessions: id, current folder, opened, last activity
@@ -152,7 +152,9 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   │   ├── terminal_sessions_read ... [v2] session_id, wait_ms: reads the output since the last read (truncated if very long)
 │   │   ├── terminal_sessions_interrupt ... [v2] session_id: interrupts the running command (Ctrl+C)
 │   │   └── terminal_sessions_close ... [v2] session_id: closes the session
-│   └── terminal_history ............. [v2] limit: local log of every input: date, session, text, confirmed or refused
+│   ├── terminal_command_run ......... [v2] command, cwd, reason, timeout_seconds, approval_id: runs a bash command in a folder of the account. If approval is needed, returns a link for the user; the AI then calls again with approval_id only, and the command shown on the page is the one run. Minimal environment, time limit, capped output, secrets masked. Done (0.25.0)
+│   ├── terminal_history_list ........ [v2] limit: log: approvals, refusals, commands run with exit code (never the output); current durations. Done (0.25.0)
+│   └── terminal_permissions_revoke ... [v2] removes every granted duration and the 'without risk' approval: everything asks again. No confirmation, since access shrinks. Done (0.25.0)
 ├── cron                          (creating or changing a task is confirmed by the user)
 │   ├── jobs
 │   │   ├── cron_jobs_list ........... scheduled tasks: schedule, schedule in plain words, command; passwords, tokens and keys masked (cPanel API 2)
@@ -798,6 +800,31 @@ When a profile hides tools, the AI can ask for more with `permissions_request`. 
 - Turn requests off with `"permission_requests": false` in the settings file: `permissions_request` disappears, `permissions_list` and `permissions_revoke` stay.
 - Not offered without a profile (nothing to unlock), nor in remote mode for now.
 - Write tools (v2) will use the same request; each sensitive action will still keep its own confirmation.
+
+### Terminal (v2, off by default)
+
+In remote mode, the connector can run commands on the server, with **your account's rights**. A command can therefore do anything, including read the connector's token: your approvals are the protection.
+
+To turn it on, add to the settings file, then restart the application:
+
+```json
+"terminal": { "enabled": true, "timeout_seconds": 60, "max_output_kb": 64 }
+```
+
+**How you approve.** When approval is needed, the assistant gives you a link to a page of your connector (`https://mcp.example.com/approve/…`). It shows the exact command, the folder, the reason given by the AI (unverified); you confirm with the owner password. The assistant then calls again with the approval id: the command shown is the one run, not another. This works with every assistant, even without confirmation windows.
+
+| Command | What is asked |
+|---|---|
+| Read without risk (`ls`, `cat`, `du`, `grep`, `find` without `-delete`/`-exec`, `git status`/`log`/`diff`, `php`/`node` versions…) with no shell operator, no sensitive path and nothing outside the account | The **first time** only; then nothing |
+| Any other command | For this command, **or** for a duration you choose (15 min, 1 h, 4 h, 24 h) during which that assistant's other commands run without asking |
+| A command touching the connector (its folder, its settings, or walking a folder that contains them, like `rm -rf ~`) | **Every time**, for that command only, whatever durations were granted |
+
+- **Secrets masked**: the cPanel token, mailbox passwords and the owner password hash are replaced by `[masked]` in what goes back to the AI, as is anything that looks like a cPanel token.
+- **Minimal environment**: the command only gets `HOME`, `USER`, `PATH` and `LANG`; time limit and capped output.
+- **Log**: every approval, refusal and command (without its output) is written to `terminal.log`, next to the connections file; `terminal_history_list` shows it.
+- **Withdraw everything**: `terminal_permissions_revoke` ends the durations and the "without risk" approval.
+- **Limit to know**: the classification reads the command's text. A command can hide what it does (script, variables, encoded code): it is then classed as risky, but **always read the command** before approving, above all during an open duration.
+- **Same trap as the consent page**: only approve a request if you just asked your assistant for that action.
 
 ### Protection of the connector itself
 

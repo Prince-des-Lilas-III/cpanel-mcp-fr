@@ -18,6 +18,10 @@ export interface Context {
   client: CpanelClient;
   /** What belongs to the connector on the account (connector.ts), computed once */
   footprint?: import("./connector.js").Footprint;
+  /** Terminal (remote mode, settings terminal.enabled) */
+  terminal?: import("./terminal.js").TerminalService;
+  /** Name of an OAuth client, for messages (remote mode) */
+  clientName?: (id: string) => string;
   cfg: Config;
   /** Filled by detection: main domain and home directory of the account */
   mainDomain?: string;

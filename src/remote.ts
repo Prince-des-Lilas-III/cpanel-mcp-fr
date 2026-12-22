@@ -10,6 +10,7 @@
 //      tokens stored hashed, one-command revocation (`cpanel-mcp-fr remote-revoke`).
 //   6. Optional IP allow list for /mcp and /token (e.g. Anthropic's egress range).
 //   7. The server's own folder and settings are added to the file deny list.
+import { GRANT_CHOICES, type Approval, type TerminalService } from "./terminal.js";
 import express, { NextFunction, Request, Response } from "express";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -265,6 +266,10 @@ export class RemoteState {
     return { client_id, client_secret };
   }
 
+  clientName(id: string): string {
+    return this.data.clients[id]?.client_name ?? id;
+  }
+
   connections() {
     const iso = (t?: number) => (t ? new Date(t * 1000).toISOString() : undefined);
     return {
@@ -494,6 +499,19 @@ export class OwnerAuthProvider implements OAuthServerProvider {
     }
   }
 
+  /** Owner password check shared with other pages (terminal approvals): same limits and lockout. */
+  checkOwner(ip: string, password: string): { ok: true } | { ok: false; wait?: number } {
+    const wait = this.lockout(ip);
+    if (wait) return { ok: false, wait };
+    if (!this.rs.passwordHash || !password || !verifyPassword(password, this.rs.passwordHash)) {
+      this.recordFail(ip);
+      log(`wrong owner password from ${ip}`);
+      return { ok: false };
+    }
+    this.fails.delete(ip);
+    return { ok: true };
+  }
+
   // --- brute-force protection: 5 wrong passwords per IP in 15 min, and a global
   // lockout of one hour after 20 wrong passwords in an hour (whatever the IP).
   private lockout(ip: string): number {
@@ -583,6 +601,41 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 </body></html>`;
 }
 
+function approvalPage(a: Approval, error?: string): string {
+  const kinds: Record<string, string> = {
+    safe: `<div class="box"><p><strong>Commande de lecture sans risque.</strong> Si tu l'acceptes, les prochaines commandes de ce type
+(lister, lire, afficher des versions…) ne demanderont plus de confirmation. Tu peux revenir là-dessus avec <code>terminal_permissions_revoke</code>.</p></div>`,
+    risky: `<div class="box warn"><p><strong>Cette commande peut modifier ou lire n'importe quel fichier du compte</strong>, y compris le jeton du connecteur.</p></div>
+<p><label for="g">Durée de l'autorisation</label><br><select id="g" name="grant">
+<option value="0" selected>Cette commande seulement</option>
+<option value="15">Et les autres commandes de cet assistant pendant 15 minutes</option>
+<option value="60">… pendant 1 heure</option><option value="240">… pendant 4 heures</option><option value="1440">… pendant 24 heures</option></select></p>`,
+    connector: `<div class="box warn"><p><strong>Cette commande touche le connecteur lui-même</strong> (son dossier, son paramétrage ou son domaine).
+Elle peut couper l'accès de l'IA ou affaiblir sa sécurité. Autorisation pour cette commande seulement.</p></div>`,
+  };
+  const left = Math.max(1, Math.round((a.expires - Date.now()) / 60_000));
+  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Autoriser une commande</title><style>${STYLE}pre{white-space:pre-wrap;word-break:break-all;background:#222;color:#eee;padding:.75rem;border-radius:6px}</style></head><body>
+<h1>Autoriser une commande sur ton serveur</h1>
+<div class="box">
+<p><strong>${esc(a.clientName)}</strong> demande à lancer :</p>
+<pre>${esc(a.command)}</pre>
+<p>Dans le dossier : <code>${esc(a.cwd)}</code></p>
+<p>Raison donnée par l'IA (non vérifiée) : ${esc(a.reason)}</p>
+${a.notes.length ? `<p>À savoir :</p><ul>${a.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+</div>
+<form method="post" action="${esc(a.id)}" autocomplete="off">
+${kinds[a.kind] ?? ""}
+<div class="box warn"><p>N'accepte que si tu viens de demander cette action à ton assistant, et si la commande correspond. Demande valable encore ${left} min.</p></div>
+${error ? `<p class="err">${esc(error)}</p>` : ""}
+<p><label for="pw">Mot de passe du propriétaire du connecteur</label><br>
+<input id="pw" type="password" name="password" autocomplete="current-password" autofocus></p>
+<p><button type="submit" name="action" value="allow">Autoriser</button>
+<button type="submit" name="action" value="deny" formnovalidate>Refuser</button></p>
+</form>
+</body></html>`;
+}
+
 function messagePage(title: string, text: string): string {
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${STYLE}</style></head>
 <body><h1>${esc(title)}</h1><p>${esc(text)}</p></body></html>`;
@@ -595,9 +648,11 @@ export interface RemoteAppOptions {
   state: RemoteState;
   /** Builds a fresh MCP server (one per request, stateless). */
   makeServer: () => Promise<{ connect: (t: any) => Promise<void>; close: () => Promise<void> }>;
+  /** Terminal approvals (settings terminal.enabled) */
+  terminal?: TerminalService;
 }
 
-export function createRemoteApp({ rs, state, makeServer }: RemoteAppOptions) {
+export function createRemoteApp({ rs, state, makeServer, terminal }: RemoteAppOptions) {
   if (!rs.publicUrl) throw new Error("remote.public_url is missing. Run: cpanel-mcp-fr remote-setup");
   if (!rs.passwordHash) throw new Error("remote.owner_password_hash is missing. Run: cpanel-mcp-fr remote-setup");
   const base = new URL(rs.publicUrl);
@@ -679,6 +734,43 @@ export function createRemoteApp({ rs, state, makeServer }: RemoteAppOptions) {
       if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
     }
   });
+
+  // Terminal approvals: a page the user opens from the link given by the AI, protected by the owner password.
+  if (terminal) {
+    const idOk = (id: string) => /^[A-Za-z0-9_-]{20,64}$/.test(id);
+    app.get("/approve/:id", (req: Request, res: Response) => {
+      const id = String(req.params.id);
+      const a = idOk(id) ? terminal.getApproval(id) : undefined;
+      if (!a || a.status !== "pending" || a.expires < Date.now()) {
+        sendPage(res, 404, messagePage("Demande introuvable", "Cette demande a expiré, a déjà été traitée ou n'existe pas. Redemande à ton assistant."));
+        return;
+      }
+      sendPage(res, 200, approvalPage(a));
+    });
+    app.post("/approve/:id", express.urlencoded({ extended: false, limit: "4kb" }), (req: Request, res: Response) => {
+      const id = String(req.params.id);
+      const a = idOk(id) ? terminal.getApproval(id) : undefined;
+      if (!a || a.status !== "pending" || a.expires < Date.now()) {
+        sendPage(res, 404, messagePage("Demande introuvable", "Cette demande a expiré, a déjà été traitée ou n'existe pas. Redemande à ton assistant."));
+        return;
+      }
+      if (req.body?.action === "deny") {
+        terminal.decide(id, false);
+        sendPage(res, 200, messagePage("Commande refusée", "Rien n'a été lancé. Tu peux fermer cette page."));
+        return;
+      }
+      const check = provider.checkOwner(req.ip ?? "?", String(req.body?.password ?? ""));
+      if (!check.ok) {
+        if (check.wait) sendPage(res, 429, messagePage("Trop d'essais", `Trop de mots de passe incorrects. Réessaie dans ${Math.ceil(check.wait / 60)} minute(s).`));
+        else sendPage(res, 401, approvalPage(a, "Mot de passe incorrect."));
+        return;
+      }
+      const minutes = Number(req.body?.grant ?? 0);
+      terminal.decide(id, true, a.kind === "risky" && GRANT_CHOICES.includes(minutes) ? minutes : 0);
+      log(`terminal: command approved by the owner for ${a.clientName}`);
+      sendPage(res, 200, messagePage("Commande autorisée", "Retourne dans ton assistant et dis-lui de continuer : il lancera exactement la commande affichée. Tu peux fermer cette page."));
+    });
+  }
 
   app.get("/", (_req, res) => {
     res.type("text/plain").send("cpanel-mcp-fr: MCP endpoint at /mcp (OAuth required).");

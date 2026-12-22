@@ -34,6 +34,8 @@ export interface Settings {
   /** What belongs to the connector on the cPanel account, on top of what is found by itself in remote mode.
    *  ask: false = changes to it are always refused, even with the user's confirmation. */
   connectorProtection: { paths: string[]; domains: string[]; tokenNames: string[]; ask: boolean };
+  /** Terminal (v2, remote mode only): off unless "terminal": { "enabled": true } */
+  terminal: { enabled: boolean; timeoutSeconds: number; maxOutputKb: number };
   /** Long results cut into pages (output_page_get) */
   pagination: { enabled: boolean; ttlMinutes: number };
 }
@@ -99,6 +101,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     granted: { toolsets: [] },
     permissionRequests: true,
     connectorProtection: { paths: [], domains: [], tokenNames: [], ask: true },
+    terminal: { enabled: false, timeoutSeconds: 60, maxOutputKb: 64 },
     remote: {
       allowedRedirects: ["claude"],
       accessTokenSeconds: 3600,
@@ -154,6 +157,11 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
 
   if (Array.isArray(raw?.toolsets)) s.toolsets = raw.toolsets.filter((x: unknown) => typeof x === "string");
 
+  {
+    const t = raw?.terminal ?? {};
+    const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d);
+    s.terminal = { enabled: t.enabled === true, timeoutSeconds: num(t.timeout_seconds, 60, 5, 600), maxOutputKb: num(t.max_output_kb, 64, 4, 512) };
+  }
   if (typeof raw?.permission_requests === "boolean") s.permissionRequests = raw.permission_requests;
   {
     const cp = raw?.connector_protection ?? {};

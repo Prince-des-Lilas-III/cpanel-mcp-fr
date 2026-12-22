@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.20.1 — 2026-12-22
+
+### Security
+- `zod` updated from 3.25 to 4.6.7: fixes a memory exhaustion when validating very large arrays (GHSA-mrhx-c7xc-m3w5, availability only). The MCP SDK supports both versions; no change in tool behaviour.
+
 ## 0.20.0 — 2026-12-22
 
 ### Changed

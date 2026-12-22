@@ -7,7 +7,7 @@ import { CpanelError } from "./cpanel.js";
 import { detect } from "./detection.js";
 import { Context, ToolDef } from "./tools.js";
 
-export const VERSION = "0.24.4";
+export const VERSION = "0.24.5";
 const MAX_OUTPUT = 60_000;
 
 // ---------------------------------------------------------------- pagination of long results

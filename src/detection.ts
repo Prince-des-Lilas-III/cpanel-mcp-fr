@@ -81,6 +81,13 @@ export async function detect(ctx: Context): Promise<{ detection: Detection; tool
 }
 
 /** Probes tools (in parallel, each failure isolated). Used at startup and when a permission adds tools. */
+/** Detection reasons stay short: cPanel can return whole Perl stack traces (module search paths…). */
+export function shortReason(msg: string): string {
+  let m = msg.replace(/\s*\(@INC[^)]*\)/g, "").replace(/\s+at \(eval \d+\) line \d+\.?/g, "").replace(/BEGIN failed--compilation aborted\.?/g, "");
+  m = m.split(/\n+/).map((x) => x.trim()).filter(Boolean)[0] ?? m;
+  return m.length > 240 ? m.slice(0, 237) + "…" : m;
+}
+
 export async function probeTools(ctx: Context, tools: ToolDef[]) {
   return Promise.all(
     tools.map(async (t) => {
@@ -91,7 +98,7 @@ export async function probeTools(ctx: Context, tools: ToolDef[]) {
         const err = e as CpanelError;
         // "api" errors (bad parameter, empty zone…) do not prove the feature is missing: keep the tool.
         const status: Status = err.kind === "unavailable" || err.kind === "auth" ? "unavailable" : "available";
-        return { tool: t, status, reason: err.message };
+        return { tool: t, status, reason: shortReason(String(err?.message ?? err)) };
       }
     })
   );

@@ -3,6 +3,15 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.24.5 — 2026-12-22
+
+### Fixed
+- Detection reasons are kept short: cPanel could return a whole Perl stack trace (module search paths) for a missing module.
+- `logs_access_analyze`: clear reason when the host does not let the API follow `~/access-logs` (CageFS), with the tools to use instead.
+
+### Documentation
+- Host notes for o2switch, from a first test on a real account.
+
 ## 0.24.4 — 2026-12-22
 
 ### Added

@@ -853,7 +853,10 @@ La détection a lieu une fois au démarrage : redémarrez le serveur après un c
 
 ## Notes par hébergeur
 
-- **o2switch** : les jetons d'API sont disponibles (Sécurité › Manage API Tokens). Certaines fonctions sont personnalisées (pas de bouton AutoSSL ; Let's Encrypt passe par l'outil d'o2switch) ; la détection gère ce qui manque.
+- **o2switch** : les jetons d'API sont disponibles (Sécurité › Manage API Tokens). Certaines fonctions sont personnalisées (pas de bouton AutoSSL ; Let's Encrypt passe par l'outil d'o2switch) ; la détection gère ce qui manque. Constaté sur un compte réel :
+  - 89 outils sur 106 disponibles en lecture ; `ssl_autossl_problems_get` absent (pas de fonction AutoSSL), `calendars_delegates_list` absent (module CCS non installé), `logs_access_analyze` absent (le lien `~/access-logs` sort du compte, l'API ne le suit pas) ;
+  - les outils de messagerie, d'agenda et de contacts ne s'activent que si une boîte mail est ajoutée au fichier de paramétrage ;
+  - en mode distant : pare-feu web (ModSecurity) à désactiver pour le sous-domaine du connecteur, voir Problèmes rencontrés.
 
 Vous avez testé votre hébergeur ? Ouvrez une issue ou une pull request pour ajouter une note.
 

@@ -440,3 +440,12 @@ test("toolsets: only the chosen profiles and branches are exposed, core tools al
   assert.equal(files.status, "disabled_by_config");
   assert.match(files.reason, /toolsets/);
 });
+
+test("detection reasons are short, without Perl stack traces", async () => {
+  const { shortReason } = await import("../dist/detection.js");
+  const perl = "CCS::list_delegates failed: Failed to load module “CCS”: Can't locate Cpanel/API/CCS.pm in @INC (you may need to install the Cpanel::API::CCS module) (@INC entries checked: /usr/local/cpanel /usr/local/cpanel/plugins) at (eval 7) line 1.\nBEGIN failed--compilation aborted at (eval 7) line 1.\n\nThe system failed to load the module";
+  const r = shortReason(perl);
+  assert.ok(!r.includes("@INC entries") && !r.includes("\n") && r.length <= 240, r);
+  assert.match(r, /CCS::list_delegates failed/);
+  assert.equal(shortReason("x".repeat(500)).length, 238);
+});

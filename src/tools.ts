@@ -2010,7 +2010,14 @@ export const TOOLS: ToolDef[] = [
       max_lines: z.number().int().min(100).max(20000).default(5000),
       keep_query: z.boolean().default(false).describe("Keep the part after '?' in addresses (may contain personal data)"),
     },
-    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: `${ctx.home ?? ""}/access-logs` }),
+    probe: async (ctx) => {
+      try {
+        return await ctx.client.uapi("Fileman", "list_files", { dir: `${ctx.home ?? ""}/access-logs` });
+      } catch (e) {
+        // ~/access-logs is a link to the server's log folder; some hosts (CageFS) do not let the API follow it.
+        throw new CpanelError("Raw access logs are not reachable through the cPanel API on this host (~/access-logs points outside the account). Use stats_sites_list or stats_bandwidth_get instead.", "unavailable");
+      }
+    },
     async run(ctx, { domain, max_lines, keep_query }) {
       const d = domain ?? ctx.mainDomain;
       const path = resolvePath(ctx, `access-logs/${d}`);

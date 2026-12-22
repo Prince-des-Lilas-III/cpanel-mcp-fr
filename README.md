@@ -856,7 +856,7 @@ Detection runs once at startup: restart the server after changing features, the 
 ## Host notes
 
 - **o2switch**: API tokens are available (Security › Manage API Tokens). Some features are customised (e.g. no AutoSSL button; Let's Encrypt is provided by o2switch's own tool); detection handles what is missing. Seen on a real account:
-  - 89 of 106 read tools available; `ssl_autossl_problems_get` missing (no AutoSSL feature), `calendars_delegates_list` missing (CCS module not installed), `logs_access_analyze` missing (the `~/access-logs` link leaves the account, the API does not follow it);
+  - 92 of 105 probed tools available; `ssl_autossl_problems_get` missing (no AutoSSL feature), `calendars_delegates_list` missing (CCS module not installed), `logs_access_analyze` missing (the `~/access-logs` link leaves the account, the API does not follow it);
   - the mail, calendar and contacts tools only appear once a mailbox is added to the settings file;
   - in remote mode: the web firewall (ModSecurity) must be turned off for the connector's subdomain, see Problems met.
 

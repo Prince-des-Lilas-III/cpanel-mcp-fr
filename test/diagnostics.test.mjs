@@ -56,6 +56,7 @@ const VFS = {
     `garbage line`,
   ].join("\n"),
   [`${H}/backup-12.20.2026_10-00-00_demo.tar.gz`]: "",
+  [`${H}/public_html/big.log`]: Array.from({ length: 3000 }, (_, i) => `line ${i + 1} ${i === 1500 ? "NEEDLE here" : "x".repeat(40)}`).join("\n"),
 };
 const MODES = {
   [`${H}/public_html/config.php`]: "0666",
@@ -326,4 +327,39 @@ test("logs_access_analyze: counts, attacks, anonymised IPs, no query strings", a
   for (const secret of ["203.0.113.45", "198.51.100.7", "alice@example.net", "2001:db8:abcd:12::5"]) assert.ok(!r.text.includes(secret), secret);
   const withQuery = (await call("logs_access_analyze", { keep_query: true })).text;
   assert.ok(withQuery.includes("alice@example.net"));
+});
+
+test("files_read: line range, search with context, and long results paginated with output_page_get", async () => {
+  const { call } = await connect();
+  const r = (await call("files_read", { path: "public_html/big.log", start_line: 10, lines: 3 })).json;
+  assert.equal(r.total_lines, 3000); assert.equal(r.start_line, 10); assert.equal(r.end_line, 12); assert.equal(r.next_start_line, 13);
+  assert.match(r.content, /^  10\| line 10 /);
+  const s = (await call("files_read", { path: "public_html/big.log", search: "needle", around: 2 })).json;
+  assert.deepEqual(s.matches, [1501]);
+  assert.equal(s.content.split("\n").length, 5);
+  assert.ok((await call("files_read", { path: "public_html/wp-config.php", search: "DB" })).error, "deny list still applies");
+  // Full read of a long file: first page + cursor, then the next page
+  const full = await call("files_read", { path: "public_html/big.log" });
+  const m = full.text.match(/cursor "([^"]+)"/);
+  assert.ok(m, "a cursor is given");
+  const p2 = await call("output_page_get", { cursor: m[1] });
+  assert.equal(p2.error, false);
+  assert.match(p2.text, /^\[files_read, page 2\//);
+  assert.ok((await call("output_page_get", { cursor: "nope:2" })).error);
+});
+
+test("error logs since a time; account overview", async () => {
+  const { call } = await connect();
+  const recent = (await call("errorlog_webserver_read", { domain: "example.org", since: "1h" })).json;
+  assert.equal(recent.entries.length, 2);
+  const all = (await call("errorlog_webserver_read", { domain: "example.org" })).json;
+  assert.equal(all.entries.length, 3);
+  assert.ok((await call("errorlog_webserver_read", { since: "yesterday-ish" })).error);
+  const o = (await call("account_overview_get")).json;
+  assert.equal(o.account.home, "/home/demo");
+  assert.equal(o.disk.used_percent, 90.8);
+  assert.deepEqual(o.websites.map((w) => [w.domain, w.php]), [["example.com", "ea-php83"], ["example.org", "ea-php80"]]);
+  assert.deepEqual(o.databases, ["demo_index", "demo_wp", "demo_other"]);
+  assert.ok(o.tools.available.includes("account_overview_get"));
+  assert.ok(o.tools.unavailable.length > 0);
 });

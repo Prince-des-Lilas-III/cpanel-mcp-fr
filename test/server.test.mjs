@@ -174,7 +174,7 @@ test("a module missing entirely is detected as unavailable", async () => {
 test("rejected token → only the capabilities tool, with the problem explained", async () => {
   const { client, call } = await connect(fakeFetch(ROUTES, { status: 401 }));
   const names = (await client.listTools()).tools.map((t) => t.name);
-  assert.deepEqual(names, ["capabilities_get"]);
+  assert.deepEqual(names.sort(), ["capabilities_get", "output_page_get"]);
   const cap = (await call("capabilities_get")).json;
   assert.equal(cap.ok, false);
   assert.match(cap.problem, /token/);

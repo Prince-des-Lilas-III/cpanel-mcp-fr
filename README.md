@@ -22,6 +22,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 ├── capabilities
 │   └── capabilities_get ............. detected tools, unavailable ones and why, enabled features, settings file status
 ├── account
+│   ├── account_overview_get ......... everything to get one's bearings in one call: account, disk, each site (folder, type, PHP, SSL), Node.js apps, databases, available tools. Start here
 │   ├── account_info_get ............. user information, disk quota, resource usage
 │   └── account_disk_get ............. top: disk usage: total and limit, split emails / databases / lists / files, largest mailboxes and databases
 ├── domains
@@ -96,7 +97,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   └── mysql_slowqueries_get ........ [idea] database: slow queries if the host exposes them, otherwise says so (to check: probably not at o2switch)
 ├── files
 │   ├── files_list ................... path, show_hidden: directory listing; hidden files skipped by default, sensitive entries always hidden
-│   ├── files_read ................... path: text file content (size-limited, sensitive files refused)
+│   ├── files_read ................... path, start_line, lines, search, around, max_matches: reads a text file: whole (size-limited), some lines (start_line + lines), or only the lines around a text (search); partial reads accept files up to 2 MB. Sensitive files always refused
 │   ├── files_info_get ............... path: file or folder info: type, size, permissions, owner, last change (overall usage: account_disk_get)
 │   ├── files_folder_create .......... [v2] path: creates a folder
 │   ├── files_create ................. [v2] path, content: creates a text file (never overwrites)
@@ -268,9 +269,9 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │       └── dns_records_delete ....... [v2] zone, line, confirm: deletes a record; refuses the zone's SOA and NS records
 ├── errorlog
 │   ├── webserver
-│   │   └── errorlog_webserver_read ... domain, max_lines, search: latest web server errors: PHP errors and warnings, missing files, refused access, .htaccess errors
+│   │   └── errorlog_webserver_read ... domain, max_lines, search, since: latest web server errors: PHP errors and warnings, missing files, refused access, .htaccess errors
 │   └── suexec
-│       └── errorlog_suexec_read ..... domain, max_lines, search: latest suEXEC events: scripts (CGI, PHP run as the account) refused by the server, usually wrong permissions or owner
+│       └── errorlog_suexec_read ..... domain, max_lines, search, since: latest suEXEC events: scripts (CGI, PHP run as the account) refused by the server, usually wrong permissions or owner
 ├── stats
 │   ├── stats_bandwidth_get .......... bandwidth records
 │   ├── stats_sites_list ............. where to open the visitor reports (AWStats, Webalizer, Analog) of each domain
@@ -392,8 +393,10 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── monitoring_status_get ........ health summary (ok, warning, problem), counts by severity, top 5 findings, time of the measure
 │   ├── monitoring_disk_get .......... warn_percent: disk usage against a threshold, and what takes the most space
 │   └── monitoring_errors_get ........ domains, max_lines: recent errors per site: count by type, most frequent messages, 24 h trend
-└── history                       (written by v2 actions, without secrets)
-    └── history_changes_list ......... [v2] since, tool: actions done by the MCP server: date, tool, target, result, who confirmed; never passwords or tokens
+├── history                       (written by v2 actions, without secrets)
+│   └── history_changes_list ......... [v2] since, tool: actions done by the MCP server: date, tool, target, result, who confirmed; never passwords or tokens
+└── output
+    └── output_page_get .............. cursor: next page of a result too long for one answer (60,000 characters per page); pages kept 10 minutes in memory, for the client that asked, never on disk
 ```
 
 | Tool | cPanel API / protocol |
@@ -432,6 +435,8 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 | `logs_archives_list`, `logs_settings_get`, `logs_phperrors_list` | `LogManager::list_archives`, `get_settings`, `list_error_logs` |
 | `backups_restore_list`, `backups_restore_find` | `Restore::directory_listing`, `Restore::query_file_info` |
 | `nodejs_apps_list` | `PassengerApps::list_applications` |
+| `account_overview_get` | `Variables`, `Quota`, `DomainInfo`, `LangPHP`, `PassengerApps`, `Mysql` |
+| `output_page_get` | none (pages of a previous result, kept in memory 10 minutes) |
 | `files_search`, `files_compare`, `security_permissions_list`, `website_structure_get`, `wordpress_*` | `Fileman::list_files`, `Fileman::get_file_content` (deny list applied) |
 | `backups_integrity_get` | `Backup::list_backups`, `Restore::directory_listing`, `Fileman::list_files` |
 | `http_sites_check`, `http_url_get`, `security_headers_get`, `ssl_tls_get` | direct HTTPS/TLS connection from the server to the account's own domains (see Security) |

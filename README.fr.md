@@ -20,6 +20,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 ├── capabilities
 │   └── capabilities_get ............. Outils détectés, outils indisponibles et pourquoi, fonctions cPanel activées, état du fichier de paramétrage
 ├── account
+│   ├── account_overview_get ......... Tout pour s'orienter en un appel : compte, disque, chaque site (dossier, type, version PHP, SSL), applications Node.js, bases, outils disponibles ou non. Point de départ conseillé
 │   ├── account_info_get ............. Infos du compte, quota disque, utilisation des ressources
 │   └── account_disk_get ............. top : Occupation du disque : total et limite, répartition e-mails / bases / listes / fichiers, plus grosses boîtes et bases
 ├── domains
@@ -94,7 +95,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   └── mysql_slowqueries_get ........ [idée] database : Requêtes lentes si l'hébergeur expose le journal ou les statistiques ; sinon le signale clairement (à vérifier : probablement non disponible chez o2switch)
 ├── files
 │   ├── files_list ................... path, show_hidden : Contenu d'un dossier ; fichiers cachés ignorés par défaut, entrées sensibles toujours masquées
-│   ├── files_read ................... path : Contenu d'un fichier texte (taille limitée, fichiers sensibles refusés)
+│   ├── files_read ................... path, start_line, lines, search, around, max_matches : Lit un fichier texte : en entier (taille limitée), seulement certaines lignes (start_line + lines), ou seulement les lignes autour d'un texte (search). Les lectures partielles acceptent des fichiers plus gros (2 Mo), seule la partie demandée est renvoyée. Fichiers sensibles toujours refusés
 │   ├── files_info_get ............... path : Infos d'un fichier ou dossier : type, taille, droits, propriétaire, dernière modification (occupation globale : account_disk_get)
 │   ├── files_folder_create .......... [v2] path : Crée un dossier
 │   ├── files_create ................. [v2] path, content : Crée un fichier texte (refuse d'écraser un fichier existant)
@@ -266,9 +267,9 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │       └── dns_records_delete ....... [v2] zone, line, confirm : Supprime un enregistrement ; refuse SOA et NS de la zone
 ├── errorlog
 │   ├── webserver
-│   │   └── errorlog_webserver_read ... domain, max_lines, search : Dernières erreurs du serveur web : erreurs et avertissements PHP, fichiers manquants, accès refusés, erreurs de .htaccess
+│   │   └── errorlog_webserver_read ... domain, max_lines, search, since : Dernières erreurs du serveur web : erreurs et avertissements PHP, fichiers manquants, accès refusés, erreurs de .htaccess
 │   └── suexec
-│       └── errorlog_suexec_read ..... domain, max_lines, search : Derniers événements suEXEC : scripts (CGI, PHP exécutés au nom du compte) refusés par le serveur, le plus souvent à cause de mauvais droits ou propriétaire
+│       └── errorlog_suexec_read ..... domain, max_lines, search, since : Derniers événements suEXEC : scripts (CGI, PHP exécutés au nom du compte) refusés par le serveur, le plus souvent à cause de mauvais droits ou propriétaire
 ├── stats
 │   ├── stats_bandwidth_get .......... Bande passante par domaine
 │   ├── stats_sites_list ............. Où ouvrir les rapports de visites (AWStats, Webalizer, Analog) de chaque domaine
@@ -390,8 +391,10 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── monitoring_status_get ........ État de santé résumé (ok, avertissement, problème), nombre d'anomalies par gravité, les 5 plus importantes, heure de la mesure
 │   ├── monitoring_disk_get .......... warn_percent : Espace disque par rapport à un seuil, et ce qui prend le plus de place
 │   └── monitoring_errors_get ........ domains, max_lines : Erreurs récentes par site : nombre par type (PHP fatal, avertissements, fichiers manquants, accès refusé, ModSecurity, limites…), messages les plus fréquents, évolution sur 24 h
-└── history                       (rempli par les actions v2, sans aucun secret)
-    └── history_changes_list ......... [v2] since, tool : Actions réalisées : date, outil, cible, résultat, qui a confirmé ; mots de passe et jetons jamais enregistrés
+├── history                       (rempli par les actions v2, sans aucun secret)
+│   └── history_changes_list ......... [v2] since, tool : Actions réalisées : date, outil, cible, résultat, qui a confirmé ; mots de passe et jetons jamais enregistrés
+└── output
+    └── output_page_get .............. cursor : Page suivante d'un résultat trop long (60 000 caractères par page) ; pages gardées 10 minutes en mémoire, pour le client qui a demandé, jamais sur disque
 ```
 
 | Outil | API cPanel / protocole |
@@ -430,6 +433,8 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 | `logs_archives_list`, `logs_settings_get`, `logs_phperrors_list` | `LogManager::list_archives`, `get_settings`, `list_error_logs` |
 | `backups_restore_list`, `backups_restore_find` | `Restore::directory_listing`, `Restore::query_file_info` |
 | `nodejs_apps_list` | `PassengerApps::list_applications` |
+| `account_overview_get` | `Variables`, `Quota`, `DomainInfo`, `LangPHP`, `PassengerApps`, `Mysql` |
+| `output_page_get` | aucune (pages d'un résultat précédent, gardées 10 minutes en mémoire) |
 | `files_search`, `files_compare`, `security_permissions_list`, `website_structure_get`, `wordpress_*` | `Fileman::list_files`, `Fileman::get_file_content` (deny list applied) |
 | `backups_integrity_get` | `Backup::list_backups`, `Restore::directory_listing`, `Fileman::list_files` |
 | `http_sites_check`, `http_url_get`, `security_headers_get`, `ssl_tls_get` | direct HTTPS/TLS connection from the server to the account's own domains (see Security) |

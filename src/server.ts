@@ -1,17 +1,51 @@
 // Builds the MCP server: runs detection, then registers the available tools.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
 import { CpanelError } from "./cpanel.js";
 import { detect } from "./detection.js";
 import { Context } from "./tools.js";
 
-export const VERSION = "0.17.0";
+export const VERSION = "0.18.0";
 const MAX_OUTPUT = 60_000;
 
-function render(data: unknown): string {
+// ---------------------------------------------------------------- pagination of long results
+// A result longer than MAX_OUTPUT is cut into pages. The other pages are kept in memory for
+// PAGE_TTL_MS, under an unguessable cursor bound to the client that asked (remote mode),
+// and read with output_page_get. Nothing is written to disk.
+const PAGE_TTL_MS = 10 * 60_000;
+const PAGE_MAX_RESULTS = 20;
+const PAGE_MAX_TOTAL = 8 * 1024 * 1024;
+const pages = new Map<string, { owner: string; chunks: string[]; tool: string; expires: number }>();
+
+function sweepPages() {
+  const now = Date.now();
+  for (const [k, v] of pages) if (v.expires < now) pages.delete(k);
+  let total = [...pages.values()].reduce((n, v) => n + v.chunks.join("").length, 0);
+  for (const [k, v] of pages) {
+    if (pages.size <= PAGE_MAX_RESULTS && total <= PAGE_MAX_TOTAL) break;
+    total -= v.chunks.join("").length;
+    pages.delete(k);
+  }
+}
+
+const ownerOf = (extra: any) => String(extra?.authInfo?.clientId ?? "local");
+
+function pageFooter(id: string, page: number, total: number) {
+  return page < total
+    ? `\n… [page ${page}/${total} — continue with output_page_get, cursor "${id}:${page + 1}"]`
+    : `\n[page ${page}/${total} — end]`;
+}
+
+function render(data: unknown, tool: string, extra?: any): string {
   const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
-  return text.length > MAX_OUTPUT
-    ? text.slice(0, MAX_OUTPUT) + `\n… [truncated: ${text.length - MAX_OUTPUT} more characters]`
-    : text;
+  if (text.length <= MAX_OUTPUT) return text;
+  const chunks: string[] = [];
+  for (let i = 0; i < text.length; i += MAX_OUTPUT) chunks.push(text.slice(i, i + MAX_OUTPUT));
+  const id = randomBytes(12).toString("base64url");
+  pages.set(id, { owner: ownerOf(extra), chunks, tool, expires: Date.now() + PAGE_TTL_MS });
+  sweepPages();
+  return chunks[0] + pageFooter(id, 1, chunks.length);
 }
 
 export type Detected = Awaited<ReturnType<typeof detect>>;
@@ -19,6 +53,10 @@ export type Detected = Awaited<ReturnType<typeof detect>>;
 /** `pre`: detection already done (remote mode builds one server per request). */
 export async function buildServer(ctx: Context, pre?: Detected) {
   const { detection, tools } = pre ?? (await detect(ctx));
+  ctx.detection = {
+    available: ["capabilities_get", "output_page_get", ...tools.map((t) => t.name)],
+    unavailable: ((detection as any).tools ?? []).filter((t: any) => t.status !== "available").map((t: any) => ({ tool: t.name, reason: t.reason ?? t.status })),
+  };
   const server = new McpServer({ name: "cpanel-mcp-fr", version: VERSION });
 
   server.registerTool(
@@ -31,7 +69,7 @@ export async function buildServer(ctx: Context, pre?: Detected) {
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async () => ({
+    async (_args: any, extra: any) => ({
       content: [{
         type: "text",
         text: render({
@@ -39,9 +77,34 @@ export async function buildServer(ctx: Context, pre?: Detected) {
           host: ctx.cfg.host,
           settings_file: ctx.settings ? { path: ctx.settings.path, found: ctx.settings.found, mailboxes: ctx.mail?.addresses ?? [], warnings: ctx.settings.warnings } : undefined,
           ...detection,
-        }),
+        }, "capabilities_get", extra),
       }],
     })
+  );
+
+  server.registerTool(
+    "output_page_get",
+    {
+      title: "Next page of a long result",
+      description:
+        "When a result is too long, it is cut into pages and ends with a cursor. Call this tool with that cursor to get the next page. " +
+        "Pages are kept 10 minutes, in memory only, for the client that asked.",
+      inputSchema: { cursor: z.string().describe("Cursor shown at the end of the previous page, e.g. 'Ab3x…:2'") },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async ({ cursor }: { cursor: string }, extra: any) => {
+      sweepPages();
+      const [id, n] = cursor.split(":");
+      const p = pages.get(id);
+      const page = Number(n);
+      if (!p || p.owner !== ownerOf(extra)) {
+        return { isError: true, content: [{ type: "text" as const, text: "Unknown or expired cursor (pages are kept 10 minutes). Call the tool again." }] };
+      }
+      if (!Number.isInteger(page) || page < 1 || page > p.chunks.length) {
+        return { isError: true, content: [{ type: "text" as const, text: `This result has ${p.chunks.length} page(s).` }] };
+      }
+      return { content: [{ type: "text" as const, text: `[${p.tool}, page ${page}/${p.chunks.length}]\n` + p.chunks[page - 1] + pageFooter(id, page, p.chunks.length) }] };
+    }
   );
 
   for (const t of tools) {
@@ -53,9 +116,9 @@ export async function buildServer(ctx: Context, pre?: Detected) {
         inputSchema: t.input,
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       },
-      async (args: any) => {
+      async (args: any, extra: any) => {
         try {
-          return { content: [{ type: "text" as const, text: render(await t.run(ctx, args ?? {})) }] };
+          return { content: [{ type: "text" as const, text: render(await t.run(ctx, args ?? {}), t.name, extra) }] };
         } catch (e) {
           const msg = e instanceof CpanelError ? e.message : `Unexpected error: ${(e as Error).message}`;
           return { isError: true, content: [{ type: "text" as const, text: msg }] };

@@ -23,6 +23,8 @@ export interface Context {
   mail?: MailService;
   apiDocs?: ApiDocs;
   /** Test hooks: HTTP requests, TLS probe and DNS resolution */
+  /** Detection result, for account_overview_get */
+  detection?: { available: string[]; unavailable: { tool: string; reason: string }[] };
   http?: RawFetch;
   tls?: TlsProbe;
   resolve?: (host: string) => Promise<string[]>;
@@ -128,13 +130,25 @@ function sharedRoots(all: DomainInfo[]) {
   return [...by.entries()].filter(([, v]) => v.length > 1).map(([document_root, domains]) => ({ document_root, domains }));
 }
 
-async function readErrorLog(ctx: Context, log: "error" | "suexec", { domain, max_lines, search }: { domain?: string; max_lines: number; search?: string }) {
+/** "20m", "2h", "3d" or an ISO date → epoch seconds. */
+export function parseSince(since: string): number {
+  const m = since.trim().match(/^(\d+)\s*(m|min|h|d|j)$/i);
+  if (m) return Math.floor(Date.now() / 1000) - Number(m[1]) * ({ m: 60, min: 60, h: 3600, d: 86400, j: 86400 } as any)[m[2].toLowerCase()];
+  const t = Date.parse(since);
+  if (!Number.isFinite(t)) throw new CpanelError(`"since" must be like 20m, 2h, 3d or a date (2026-12-22T10:00): got "${since}"`, "api");
+  return Math.floor(t / 1000);
+}
+
+async function readErrorLog(ctx: Context, log: "error" | "suexec", { domain, max_lines, search, since }: { domain?: string; max_lines: number; search?: string; since?: string }) {
   const d = domain ?? ctx.mainDomain;
+  const after = since ? parseSince(since) : undefined;
   // Ask for more lines when filtering, so the filter still returns up to max_lines entries
-  const want = search ? Math.min(500, max_lines * 5) : max_lines;
+  const want = search || after ? Math.min(500, Math.max(max_lines * 5, 200)) : max_lines;
   const r = asList((await ctx.client.uapi("Stats", "get_site_errors", { domain: d, log, maxlines: want })).data);
-  let entries = r.map((e: any) => ({ date: e.date ? new Date(e.date * 1000).toISOString() : undefined, entry: e.entry }));
+  let entries = r.map((e: any) => ({ t: Number(e.date ?? 0), date: e.date ? new Date(e.date * 1000).toISOString() : undefined, entry: e.entry }));
+  if (after) entries = entries.filter((e) => e.t >= after);
   if (search) entries = entries.filter((e) => String(e.entry ?? "").toLowerCase().includes(search.toLowerCase()));
+  entries = entries.map(({ t, ...rest }) => rest) as any;
   return { domain: d, log: log === "error" ? "web server error log" : "suEXEC log", returned: Math.min(entries.length, max_lines), entries: entries.slice(0, max_lines) };
 }
 
@@ -160,6 +174,41 @@ function resolvePath(ctx: Context, input: string): string {
 }
 
 export const TOOLS: ToolDef[] = [
+  {
+    name: "account_overview_get",
+    title: "Overview of the account",
+    description:
+      "Everything needed to get one's bearings in one call: account, disk use, each website with its folder, type, PHP version and SSL state, " +
+      "Node.js applications, databases, and which tools are available or not. Start here.",
+    input: {},
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx) {
+      const part = async <T>(f: () => Promise<T>): Promise<T | { unavailable: string }> => {
+        try { return await f(); } catch (e) { return { unavailable: (e as Error).message }; }
+      };
+      const php = await phpByVhost(ctx);
+      return {
+        account: await part(async () => {
+          const u = (await ctx.client.uapi("Variables", "get_user_information")).data ?? {};
+          return { user: u.user ?? ctx.cfg.username, home: ctx.home ?? u.home, plan: u.plan, main_domain: ctx.mainDomain, host: ctx.cfg.host };
+        }),
+        disk: await part(async () => {
+          const q = (await ctx.client.uapi("Quota", "get_quota_info")).data ?? {};
+          const used = Number(q.megabytes_used), limit = Number(q.megabyte_limit);
+          return { used_mb: used, limit_mb: limit > 0 ? limit : "unlimited", used_percent: limit > 0 ? Math.round((used / limit) * 1000) / 10 : null };
+        }),
+        websites: await part(async () =>
+          (await collectDomains(ctx)).map((d) => ({ domain: d.domain, type: d.type, folder: d.document_root, php: php[d.domain], ssl: d.ssl?.installed ? `until ${d.ssl.expires ?? "?"}` : "none", redirect: d.redirect?.to }))
+        ),
+        nodejs_applications: await part(async () =>
+          Object.entries((await ctx.client.uapi("PassengerApps", "list_applications")).data ?? {}).map(([name, a]: any) => ({ name, domain: a.domain, enabled: a.enabled === 1 || a.enabled === true }))
+        ),
+        databases: await part(async () => asList((await ctx.client.uapi("Mysql", "list_databases")).data).map((x: any) => x.database ?? x)),
+        tools: ctx.detection ? { available: ctx.detection.available, unavailable: ctx.detection.unavailable } : undefined,
+        next: "Details: domains_get, diagnostics_scan, files_list, capabilities_get.",
+      };
+    },
+  },
   {
     name: "account_info_get",
     title: "Account overview",
@@ -465,24 +514,57 @@ export const TOOLS: ToolDef[] = [
     name: "files_read",
     title: "Read a text file",
     description:
-      "Reads a text file of the account (size-limited). Sensitive files (.env, secrets, keys, wp-config.php…) are always refused.",
-    input: { path: z.string().describe("File path, e.g. 'public_html/.htaccess'") },
+      "Reads a text file of the account. Whole file (size-limited), or only some lines (start_line + lines), or only the lines around a text (search). " +
+      "Partial reads accept bigger files since only the requested part is returned. Sensitive files (.env, secrets, keys, wp-config.php…) are always refused.",
+    input: {
+      path: z.string().describe("File path, e.g. 'public_html/.htaccess'"),
+      start_line: z.number().int().min(1).optional().describe("First line to return (1 = first line)"),
+      lines: z.number().int().min(1).max(2000).optional().describe("Number of lines to return (default 200 when start_line is given)"),
+      search: z.string().max(200).optional().describe("Only return the lines around this text (case-insensitive)"),
+      around: z.number().int().min(0).max(20).default(5).describe("Lines shown before and after each match"),
+      max_matches: z.number().int().min(1).max(50).default(20),
+    },
     probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
-    async run(ctx, { path }) {
+    async run(ctx, { path, start_line, lines, search, around, max_matches }) {
       const abs = resolvePath(ctx, path);
-      const i = abs.lastIndexOf("/");
-      const dir = abs.slice(0, i) || "/", file = abs.slice(i + 1);
-      try {
-        const info = (await ctx.client.uapi("Fileman", "get_file_information", { path: abs })).data;
-        if (info?.size && info.size > ctx.cfg.maxFileBytes) {
-          throw new CpanelError(`File too large (${info.size} bytes, limit ${ctx.cfg.maxFileBytes}).`, "api");
+      const partial = start_line !== undefined || search !== undefined;
+      if (!partial) {
+        const content = await readText(ctx, abs, ctx.cfg.maxFileBytes + 1);
+        const truncated = Buffer.byteLength(content) > ctx.cfg.maxFileBytes;
+        const out = truncated ? content.slice(0, ctx.cfg.maxFileBytes) : content;
+        return {
+          path: abs, truncated, total_lines: content.split("\n").length,
+          sha256: truncated ? undefined : createHash("sha256").update(out).digest("hex"),
+          hint: truncated ? "File too long: use start_line/lines or search to read a part." : undefined,
+          content: out,
+        };
+      }
+      const text = await readText(ctx, abs, PARTIAL_READ_MAX);
+      const all = text.split("\n");
+      const width = String(all.length).length;
+      const num = (i: number) => `${String(i + 1).padStart(width)}| ${all[i]}`;
+      if (search !== undefined) {
+        const needle = search.toLowerCase();
+        const hits: number[] = [];
+        for (let i = 0; i < all.length && hits.length < max_matches; i++) if (all[i].toLowerCase().includes(needle)) hits.push(i);
+        const blocks: string[] = [];
+        let lastEnd = -1;
+        for (const h of hits) {
+          const from = Math.max(0, h - around, lastEnd + 1), to = Math.min(all.length - 1, h + around);
+          if (from > lastEnd + 1 && blocks.length) blocks.push("…");
+          for (let i = from; i <= to; i++) blocks.push(num(i));
+          lastEnd = to;
         }
-      } catch (e) { if (e instanceof CpanelError && e.message.startsWith("File too large")) throw e; }
-      const r = await ctx.client.uapi("Fileman", "get_file_content", { dir, file });
-      let content: string = r.data?.content ?? "";
-      const truncated = Buffer.byteLength(content) > ctx.cfg.maxFileBytes;
-      if (truncated) content = content.slice(0, ctx.cfg.maxFileBytes);
-      return { path: abs, truncated, sha256: truncated ? undefined : createHash("sha256").update(content).digest("hex"), content };
+        return { path: abs, total_lines: all.length, search, matches: hits.map((h) => h + 1), more_matches_possible: hits.length >= max_matches, content: blocks.join("\n") };
+      }
+      const from = start_line! - 1, count = lines ?? 200;
+      if (from >= all.length) throw new CpanelError(`The file has only ${all.length} line(s).`, "api");
+      const to = Math.min(all.length, from + count);
+      return {
+        path: abs, total_lines: all.length, start_line: from + 1, end_line: to,
+        next_start_line: to < all.length ? to + 1 : undefined,
+        content: all.slice(from, to).map((_, k) => num(from + k)).join("\n"),
+      };
     },
   },
   {
@@ -757,6 +839,7 @@ export const TOOLS: ToolDef[] = [
       domain: z.string().optional().describe("Default: main domain"),
       max_lines: z.number().int().min(1).max(500).default(50),
       search: z.string().optional().describe("Only entries containing this text (e.g. 'PHP Fatal', 'File does not exist')"),
+      since: z.string().optional().describe("Only entries since: 20m, 2h, 3d, or a date like 2026-12-22T10:00"),
     },
     probe: (ctx) => ctx.client.uapi("Stats", "get_site_errors", { domain: ctx.mainDomain, maxlines: 1 }),
     run: (ctx, args) => readErrorLog(ctx, "error", args),
@@ -771,6 +854,7 @@ export const TOOLS: ToolDef[] = [
       domain: z.string().optional().describe("Default: main domain"),
       max_lines: z.number().int().min(1).max(500).default(50),
       search: z.string().optional().describe("Only entries containing this text"),
+      since: z.string().optional().describe("Only entries since: 20m, 2h, 3d, or a date"),
     },
     probe: (ctx) => ctx.client.uapi("Stats", "get_site_errors", { domain: ctx.mainDomain, log: "suexec", maxlines: 1 }),
     run: (ctx, args) => readErrorLog(ctx, "suexec", args),
@@ -1978,6 +2062,7 @@ export const TOOLS: ToolDef[] = [
 // ================================================================ helpers for search, diagnostics, HTTP, logs
 
 const SEARCH_MAX_READS = 150;
+const PARTIAL_READ_MAX = 2 * 1024 * 1024;
 const WALK_MAX_ENTRIES = 5000;
 const WALK_MAX_DIRS = 400;
 const WALK_MAX_MS = 25_000;

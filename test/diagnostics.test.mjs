@@ -43,7 +43,13 @@ const VFS = {
   [`${H}/sites`]: null,
   [`${H}/sites/Index`]: null,
   [`${H}/sites/Index/artisan`]: "#!/usr/bin/env php",
-  [`${H}/sites/Index/composer.json`]: JSON.stringify({ name: "demo/app", require: { "laravel/framework": "^11.0" }, scripts: { secret: "do-not-return" } }),
+  [`${H}/sites/Index/composer.json`]: JSON.stringify({ name: "demo/app", require: { php: "^8.2", "laravel/framework": "^11.0" }, scripts: { secret: "do-not-return" } }),
+  [`${H}/sites/Index/composer.lock`]: JSON.stringify({ packages: [
+    { name: "laravel/framework", version: "v11.9.0", require: { php: "^8.2" } },
+    { name: "old/lib", version: "1.0.0", require: { php: ">=7.2 <8.4" } },
+    { name: "nophp/pkg", version: "2.0.0", require: {} },
+    { name: "alt/pkg", version: "3.0.0", require: { php: "^7.4 || ^8.0" } },
+  ], "packages-dev": [] }),
   [`${H}/access-logs`]: null,
   [`${H}/access-logs/example.com`]: [
     `203.0.113.45 - - [22/Dec/2026:10:01:02 +0100] "GET /?email=alice@example.net HTTP/1.1" 200 5120 "-" "Mozilla/5.0 (Windows NT 10.0)"`,
@@ -99,6 +105,7 @@ const ROUTES = {
   "Mysql/get_host_notes": () => ok({}),
   "Mysql/list_databases": () => ok([{ database: "demo_index" }, { database: "demo_wp" }, { database: "demo_other" }]),
   "Restore/directory_listing": () => ok([{ name: "public_html", backupID: "weekly/2026-12-01" }]),
+  "Restore/query_file_info": (q) => ok(q.get("path") === "/public_html/index.php" ? [{ backupID: "daily/2026-12-21", size: 40, mtime: NOW - 86400 }] : []),
   "ResourceUsage/get_usages": () => ok([{ id: "lvecpu", description: "CPU Usage", usage: 95, maximum: 100 }]),
 };
 
@@ -208,7 +215,7 @@ test("website_structure_get detects WordPress and Laravel without reading secret
   assert.ok(!wp.top_level.includes("wp-config.php"));
   const lv = (await call("website_structure_get", { domain: "example.org" })).json;
   assert.ok(lv.detected.some((d) => d.name === "Laravel"));
-  assert.deepEqual(lv.composer.require, { "laravel/framework": "^11.0" });
+  assert.deepEqual(lv.composer.require, { php: "^8.2", "laravel/framework": "^11.0" });
   assert.ok(!JSON.stringify(lv).includes("do-not-return"), "composer scripts are not returned");
   assert.ok((await call("website_structure_get", { domain: "not-mine.test" })).error);
 });
@@ -280,17 +287,18 @@ test("diagnostics_performance_get, dependencies, scan, monitoring", async () => 
   const { call } = await connect();
   const p = (await call("diagnostics_performance_get", { domain: "example.com", samples: 2 })).json;
   assert.equal(p.samples.length, 2);
-  assert.ok(p.observations.some((o) => /first byte/.test(o)));
-  assert.ok(p.hypotheses.some((h) => /CPU Usage/.test(h)));
+  assert.ok(p.observed.some((o) => /first byte/.test(o)));
+  assert.ok(p.hypotheses_to_verify.some((h) => /CPU Usage/.test(h)));
+  assert.ok(p.not_checked.some((n) => /network time/.test(n.what)));
   const m = (await call("diagnostics_dependencies_get")).json;
   const laravel = m.sites.find((s) => s.folder === `${H}/sites/Index`);
   assert.equal(laravel.databases_guessed[0].database, "demo_index");
   assert.match(laravel.databases_guessed[0].certainty, /uncertain/);
   const scan = (await call("diagnostics_scan")).json;
-  assert.ok(scan.findings.some((f) => f.area === "errors" && /fatal/.test(f.message)));
-  assert.ok(scan.findings.some((f) => f.area === "http" && /example\.org/.test(f.message)));
-  assert.ok(scan.findings.some((f) => f.area === "disk"));
-  assert.ok(scan.findings.every((f, i, a) => i === 0 || ["high", "medium", "low", "info"].indexOf(a[i - 1].severity) <= ["high", "medium", "low", "info"].indexOf(f.severity)));
+  assert.ok(scan.observed.some((f) => f.area === "errors" && /fatal/.test(f.message)));
+  assert.ok(scan.observed.some((f) => f.area === "http" && /example\.org/.test(f.message)));
+  assert.ok(scan.observed.some((f) => f.area === "disk"));
+  assert.ok(scan.observed.every((f, i, a) => i === 0 || ["high", "medium", "low", "info"].indexOf(a[i - 1].severity) <= ["high", "medium", "low", "info"].indexOf(f.severity)));
   const st = (await call("monitoring_status_get")).json;
   assert.equal(st.status, "problem");
   const disk = (await call("monitoring_disk_get", { warn_percent: 80 })).json;
@@ -372,4 +380,72 @@ test("pagination can be turned off in the settings file", async () => {
   const full = await call("files_read", { path: "public_html/big.log" });
   assert.ok(!/cursor/.test(full.text));
   assert.match(full.text, /pagination is off/);
+});
+
+test("diagnostics separate facts, probable causes, hypotheses and what was not checked", async () => {
+  const { call } = await connect();
+  const d = (await call("diagnostics_site_get", { domain: "example.org" })).json;
+  assert.ok(d.observed.some((o) => /HTTP 500/.test(o.fact)));
+  assert.ok(d.observed.some((o) => /fatal PHP error/.test(o.fact)));
+  assert.ok(d.observed.some((o) => /other than this server/.test(o.fact)));
+  assert.ok(d.probable_causes.every((c) => c.confidence !== "low"));
+  assert.ok(d.hypotheses_to_verify.some((h) => /Old PHP version/.test(h.cause)), "PHP 8.0 suspicion is a hypothesis, not a cause");
+  assert.ok(Array.isArray(d.not_checked));
+  const s = (await call("diagnostics_scan", { include_http: false })).json;
+  assert.ok(s.observed.length > 0);
+  assert.ok(Array.isArray(s.hypotheses_to_verify));
+  assert.ok(!s.observed.some((f) => f.severity === "info"), "info points are never presented as problems");
+});
+
+test("php_compatibility_check: declared requirements against a target version", async () => {
+  const { call } = await connect();
+  const r = (await call("php_compatibility_check", { domain: "example.org", target: "8.4" })).json;
+  assert.equal(r.current_php, "8.0"); assert.equal(r.target_php, "8.4");
+  assert.equal(r.verdict, "incompatible components declared");
+  assert.deepEqual(r.incompatible.map((c) => c.component), ["old/lib 1.0.0"]);
+  const byName = Object.fromEntries(r.components.map((c) => [c.component.split(" ")[0], c.status]));
+  assert.equal(byName["laravel/framework"], "compatible");
+  assert.equal(byName["alt/pkg"], "compatible");
+  assert.equal(byName["nophp/pkg"], "not declared");
+  assert.match(r.limits, /not a guarantee/);
+  const old = (await call("php_compatibility_check", { domain: "example.org", target: "8.1" })).json;
+  assert.ok(old.incompatible.some((c) => c.component.startsWith("laravel/framework")));
+  const wp = (await call("php_compatibility_check", { target: "7.1" })).json;
+  assert.ok(wp.incompatible.some((c) => /^WordPress/.test(c.component)));
+  assert.ok(wp.incompatible.some((c) => /Akismet/.test(c.component)));
+});
+
+test("website_checks_run: custom checks, saved suite, new errors since a time", async () => {
+  webState = { ...WEB };
+  const { call } = await connect();
+  const r = (await call("website_checks_run", {
+    checks: [
+      { url: "https://example.com/", expect_redirect_to: "https://www.example.com/", expect_text: "Bonjour", absent_text: "Fatal error" },
+      { url: "https://example.org/", expect_status: 200 },
+      { url: "https://www.example.com/", expect_text: "Contact" },
+    ],
+    save_as: "after-deploy", errors_since: "1h",
+  })).json;
+  assert.equal(r.passed, 1); assert.equal(r.failed, 2);
+  assert.match(r.results[1].failures[0], /status 500, expected 200/);
+  assert.match(r.results[2].failures[0], /"Contact" not found/);
+  const org = r.new_errors.find((e) => e.domain === "example.org");
+  assert.equal(org.count, 2);
+  assert.equal(r.verdict, "failures");
+  const lists = (await call("website_checks_list")).json;
+  assert.equal(lists[0].name, "after-deploy"); assert.equal(lists[0].checks, 3);
+  const again = (await call("website_checks_run", { suite: "after-deploy" })).json;
+  assert.equal(again.results.length, 3);
+  assert.ok((await call("website_checks_run", { checks: [{ url: "http://169.254.169.254/" }] })).error, "non-account address refused before any request");
+});
+
+test("backups_contents_check: files found in backups, missing ones flagged", async () => {
+  const { call } = await connect();
+  const r = (await call("backups_contents_check", { paths: ["public_html/index.php"] })).json;
+  assert.match(r.level, /archives not opened/);
+  assert.equal(r.files[0].in_backups, 1);
+  assert.equal(r.files[0].newest.backup, "daily/2026-12-21");
+  const auto = (await call("backups_contents_check")).json;
+  assert.ok(auto.checked >= 1);
+  assert.ok((await call("backups_contents_check", { paths: ["public_html/wp-config.php"] })).error, "deny list applies");
 });

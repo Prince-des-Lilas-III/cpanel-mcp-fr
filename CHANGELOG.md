@@ -3,6 +3,16 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.20.0 — 2026-12-22
+
+### Changed
+- `diagnostics_scan`, `diagnostics_site_get`, `diagnostics_performance_get` (and `monitoring_status_get`) now always separate `observed` (facts seen, with evidence), `probable_causes` (supported by evidence), `hypotheses_to_verify` (plausible, not shown) and `not_checked` (what could not be seen, and why). Breaking for clients reading the former `findings`, `observations` and `hypotheses` fields.
+
+### Added
+- `php_compatibility_check`: target PHP version compared with the requirements declared by composer.json, composer.lock, WordPress, plugins and themes. The code is not analysed.
+- `website_checks_run`, `website_checks_list`: custom checks after a change (status, redirect, text present or absent, response time, new log errors), savable by name.
+- `backups_contents_check`: important files present (or missing, or empty) in the server backups.
+
 ## 0.19.0 — 2026-12-22
 
 ### Added (read-only, moved from the v2 plan to v1)

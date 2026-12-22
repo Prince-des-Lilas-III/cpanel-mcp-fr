@@ -285,9 +285,11 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── options
 │   │   ├── php_options_set .......... [v2] domain, options: changes one or more options, globally or for a domain; refuses unknown names, shows before and after
 │   │   └── php_options_reset ........ [v2] domain, names: resets options to their default value
-│   └── extensions                (CloudLinux « Select PHP Version » at o2switch, no cPanel API)
-│       ├── php_extensions_list ...... [idea] version: extensions available and enabled for a PHP version (CloudLinux selector or 'php -m' over SSH)
-│       └── php_extensions_set ....... [idea] version, enable, disable, confirm: enables or disables extensions for a PHP version
+│   ├── extensions                (CloudLinux « Select PHP Version » at o2switch, no cPanel API)
+│   │   ├── php_extensions_list ...... [idea] version: extensions available and enabled for a PHP version (CloudLinux selector or 'php -m' over SSH)
+│   │   └── php_extensions_set ....... [idea] version, enable, disable, confirm: enables or disables extensions for a PHP version
+│   ├── php_compatibility_check ...... domain, target: before a version change: target PHP compared with what components declare (composer.json/lock, WordPress, plugins, themes). Code not analysed; no declared incompatibility is not a guarantee
+│   └── php_compatibility_scan ....... [idea] domain, target: analysis of the code itself: to debate (reads all the code, may meet secrets, unreliable without a test environment)
 ├── apache
 │   ├── handlers                  (system handlers cannot be modified or deleted)
 │   │   ├── apache_handlers_list ..... origin: handlers: extension, program, origin (system = set by the host, user = created on the account)
@@ -324,8 +326,11 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── restore
 │   │   ├── backups_restore_list ..... path: contents of a folder in the backups, before restoring
 │   │   ├── backups_restore_find ..... path: backups holding a file or folder: date, size, identifier
-│   │   └── backups_restore_file ..... [v2] path, backup_id, overwrite: restores a file or folder from a backup; no overwrite by default (current version copied to the trash first). Confirmed by the user in their client
-│   └── backups_integrity_get ........ max_age_days: backups checked without restoring: presence, newest date, home archives and size (empty archive flagged). Metadata only
+│   │   ├── backups_restore_file ..... [v2] path, backup_id, overwrite: restores a file or folder from a backup; no overwrite by default (current version copied to the trash first). Confirmed by the user in their client
+│   │   └── backups_restore_test ..... [v2] path, backup_id: restore test into an isolated folder, comparison, then the folder is deleted; writes files and uses disk space. Confirmed by the user in their client
+│   ├── backups_integrity_get ........ max_age_days: backups checked without restoring: presence, newest date, home archives and size (empty archive flagged). Metadata only
+│   ├── backups_contents_check ....... paths, max_age_days: important files present in backups: how many backups hold them, newest date and size; flags files missing or empty. Contents listed by the backup system, archives not opened
+│   └── backups_archives_verify ...... [v2] archive, expect: integrity of a backup archive (checksum, readable to the end, expected files) over the terminal (SSH). Confirmed by the user in their client
 ├── api
 │   └── api_search ................... query, limit: searches the official cPanel API documentation (English or French words), returns a direct link to each page
 ├── logs
@@ -375,22 +380,25 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 ├── website
 │   ├── website_structure_get ........ domain: folder, entry point, probable CMS/framework with evidence, composer.json/package.json dependencies, .htaccess, Node.js app; sensitive files not read
 │   ├── website_snapshot_take ........ domains, label: state before a change (status, final address, title, size and fingerprint, errors, PHP); kept on the MCP server (50 max), not in cPanel
-│   └── website_snapshot_compare ..... before, after: regressions compared with a snapshot: site down, status, redirect, title, size, new errors, PHP version
+│   ├── website_snapshot_compare ..... before, after: regressions compared with a snapshot: site down, status, redirect, title, size, new errors, PHP version
+│   ├── website_checks_run ........... checks, suite, save_as, errors_since: custom checks after a change: expected status, redirect, text present or absent, max time, new log errors since a time; list can be saved by name (on the MCP server). Only the account's domains
+│   └── website_checks_list .......... saved check lists: name, number of checks, addresses
 ├── wordpress
 │   ├── wordpress_sites_list ......... installations, WordPress version, site PHP version, points to check (readme.html, xmlrpc.php, debug.log, uploads writable)
 │   ├── wordpress_plugins_list ....... path: plugins: folder, name, version, required PHP/WordPress (file headers); active or not is in the database, not read
-│   └── wordpress_themes_list ........ path: themes: folder, name, version, parent, required PHP (style.css header)
+│   ├── wordpress_themes_list ........ path: themes: folder, name, version, parent, required PHP (style.css header)
+│   └── wordpress_vulnerabilities_check ... [idea] path: match plugin/theme versions with a known-vulnerability database: to debate (external site, API key, plugin list sent to a third party, data to keep up to date); the assistant can search itself from wordpress_plugins_list
 ├── http                          (only the account's domains, public addresses checked at connection, redirects re-checked, 10 s and 512 KB max)
 │   ├── http_sites_check ............. domains: is each site up: status, redirects, response time, certificate problem; a redirect leaving the account is reported, not followed
 │   └── http_url_get ................. url, method, expect_status, expect_text: one address: status, redirects, time, size, title, headers (cookie values hidden), certificate, expected text or status
 ├── diagnostics
-│   ├── diagnostics_scan ............. include_http: full check in one call: security, disk, recent errors, backups, each site's answer; findings by severity with evidence and advice
-│   ├── diagnostics_site_get ......... domain: why a site does not work: HTTP, certificate, DNS, folder, PHP, errors cross-checked; probable causes with evidence and confidence. Only the account's domains
-│   ├── diagnostics_performance_get ... domain, samples: why a site is slow: repeated timing, compression, cache, account resources, memory/time errors; observations and hypotheses (correlation, not causation)
+│   ├── diagnostics_scan ............. include_http: full check in one call: security, disk, recent errors, backups, each site's answer. Results split into observed / probable_causes / hypotheses_to_verify / not_checked
+│   ├── diagnostics_site_get ......... domain: why a site does not work: HTTP, certificate, DNS, folder, PHP, errors. Results split into observed / probable_causes / hypotheses_to_verify / not_checked
+│   ├── diagnostics_performance_get ... domain, samples: why a site is slow: timing, compression, cache, resources, limit errors. Results split into observed / probable_causes / hypotheses_to_verify / not_checked
 │   ├── diagnostics_dependencies_get ... map of sites, shared folders, PHP versions, Node.js apps, Git repositories, databases; site → database only guessed by name, marked uncertain
 │   └── diagnostics_impact_get ....... [v2] tool, arguments: before a v2 action: resources touched, expected before/after, risks, prerequisites, whether it can be undone; an estimate, not a guarantee
 ├── monitoring                    (on demand (no permanent process); an assistant's scheduled task can call it regularly)
-│   ├── monitoring_status_get ........ health summary (ok, warning, problem), counts by severity, top 5 findings, time of the measure
+│   ├── monitoring_status_get ........ health summary (ok, warning, problem), problems seen by severity, top 5, points to verify, time of the measure
 │   ├── monitoring_disk_get .......... warn_percent: disk usage against a threshold, and what takes the most space
 │   └── monitoring_errors_get ........ domains, max_lines: recent errors per site: count by type, most frequent messages, 24 h trend
 ├── history                       (written by v2 actions, without secrets)
@@ -435,6 +443,9 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 | `logs_archives_list`, `logs_settings_get`, `logs_phperrors_list` | `LogManager::list_archives`, `get_settings`, `list_error_logs` |
 | `backups_restore_list`, `backups_restore_find` | `Restore::directory_listing`, `Restore::query_file_info` |
 | `nodejs_apps_list` | `PassengerApps::list_applications` |
+| `php_compatibility_check` | `Fileman::get_file_content` on composer.json / composer.lock / WordPress headers, `LangPHP::php_get_vhost_versions` |
+| `website_checks_run`, `website_checks_list` | HTTPS to the account's own domains, `Stats::get_site_errors` |
+| `backups_contents_check` | `Restore::query_file_info`, `Fileman::get_file_information` |
 | `email_folders_list` | IMAP `LIST` / `STATUS` (mailbox password from the settings file) |
 | `files_trash_list` | `Fileman::list_files` on `~/.trash` |
 | `git_deployments_list` | `VersionControlDeployment::retrieve` |

@@ -1795,13 +1795,15 @@ export const TOOLS: ToolDef[] = [
     title: "Why is a website not working?",
     description:
       "Cross-checks the HTTP answer, the certificate, DNS (does the domain point to this server?), the folder and its index page, the PHP version and the recent errors of a website, " +
-      "then lists the probable causes with their evidence and a confidence level. These are hypotheses to verify, not certainties.",
+      "Results are split into: observed (facts seen, with their evidence), probable_causes (supported by evidence), hypotheses_to_verify (plausible but not shown), " +
+      "and not_checked (what the connector could not see, and why). Never present a hypothesis as a confirmed problem.",
     input: { domain: z.string().describe("Domain of the account") },
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx, { domain }) {
       const d = await findDomain(ctx, domain);
       const evidence: any = {};
       const causes: { cause: string; confidence: "high" | "medium" | "low"; evidence: string[] }[] = [];
+      const notChecked: { what: string; reason: string }[] = [];
       const allowed = await accountHosts(ctx);
       const http = await fetchChecked(`https://${d.domain}/`, allowed, { impl: ctx.http }).catch((e) => ({ error: (e as Error).message } as any));
       evidence.http = { status: http.status, final_url: http.final_url, redirects: http.redirects?.length, time_ms: http.time_ms, certificate: http.tls ? (http.tls.authorized ? "valid" : http.tls.error) : undefined, error: http.error, title: htmlTitle(http.body) };
@@ -1812,14 +1814,14 @@ export const TOOLS: ToolDef[] = [
         evidence.dns = { server_ip: serverIp, resolves_to: ips };
         if (!ips.length) causes.push({ cause: "The domain does not resolve (no DNS address)", confidence: "high", evidence: [`no A/AAAA record found for ${d.domain}`] });
         else if (serverIp && !ips.includes(serverIp)) causes.push({ cause: "The domain points to another server (DNS not updated, or a CDN/proxy in front)", confidence: "medium", evidence: [`${d.domain} → ${ips.join(", ")}`, `this account's server: ${serverIp}`] });
-      } catch (e) { evidence.dns = { error: (e as Error).message }; }
+      } catch (e) { evidence.dns = { error: (e as Error).message }; notChecked.push({ what: "DNS", reason: (e as Error).message }); }
       // Folder and index page
       let top: Awaited<ReturnType<typeof listDir>> = [];
       if (d.document_root) {
-        top = await listDir(ctx, d.document_root, true).catch(() => []);
+        top = await listDir(ctx, d.document_root, true).catch((e) => { notChecked.push({ what: "website folder", reason: (e as Error).message }); return []; });
         evidence.folder = { document_root: d.document_root, entries: top.length, index: top.filter((f) => /^index\./i.test(f.name)).map((f) => f.name), htaccess: top.some((f) => f.name === ".htaccess") };
       }
-      const errors = await ctx.client.uapi("Stats", "get_site_errors", { domain: d.domain, maxlines: 100 }).then((r) => asList(r.data).map((e: any) => String(e.entry ?? ""))).catch(() => [] as string[]);
+      const errors = await ctx.client.uapi("Stats", "get_site_errors", { domain: d.domain, maxlines: 100 }).then((r) => asList(r.data).map((e: any) => String(e.entry ?? ""))).catch((e) => { notChecked.push({ what: "error log", reason: (e as Error).message }); return [] as string[]; });
       const recent = errors.slice(0, 100);
       evidence.recent_errors = summariseErrors(recent);
       const php = (await phpByVhost(ctx))[d.domain];
@@ -1844,7 +1846,32 @@ export const TOOLS: ToolDef[] = [
       if (s === 404 && evidence.folder && evidence.folder.entries === 0) causes.push({ cause: "The website's folder is empty", confidence: "high", evidence: [`${d.document_root} is empty`] });
       if (php && /php(5|7\d|80)$/.test(php)) causes.push({ cause: `Old PHP version (${php}): code written for a newer version may fail, or the reverse after a change`, confidence: "low", evidence: [`PHP of ${d.domain}: ${php}`] });
       const healthy = s >= 200 && s < 400 && !http.error && (!http.tls || http.tls.authorized);
-      return { domain: d.domain, healthy, probable_causes: healthy && !causes.length ? [] : causes, evidence, note: "Hypotheses ranked by confidence; check them before acting." };
+      // Facts: only what was actually seen
+      const observed: { fact: string; evidence?: string }[] = [];
+      if (http.error) observed.push({ fact: `Home page request failed: ${http.error}` });
+      else observed.push({ fact: `Home page answers HTTP ${s}`, evidence: http.final_url && http.final_url !== `https://${d.domain}/` ? `final address ${http.final_url}` : undefined });
+      if (http.tls && !http.tls.authorized) observed.push({ fact: "Certificate not trusted", evidence: String(http.tls.error) });
+      if (evidence.dns?.resolves_to) {
+        const ips = evidence.dns.resolves_to as string[];
+        if (!ips.length) observed.push({ fact: "The domain has no DNS address" });
+        else if (evidence.dns.server_ip && !ips.includes(evidence.dns.server_ip)) observed.push({ fact: "The domain resolves to an address other than this server's", evidence: `${ips.join(", ")} ≠ ${evidence.dns.server_ip}` });
+      }
+      if (evidence.folder && evidence.folder.entries === 0) observed.push({ fact: "The website folder is empty", evidence: d.document_root });
+      else if (evidence.folder && !evidence.folder.index.length) observed.push({ fact: "No index.* page in the website folder", evidence: d.document_root });
+      const fatalCount = recent.filter((e) => /PHP (Fatal|Parse) error|Uncaught /i.test(e)).length;
+      if (fatalCount) observed.push({ fact: `${fatalCount} fatal PHP error line(s) among the last ${recent.length} log entries` });
+      if (!healthy) {
+        if (!causes.length) causes.push({ cause: "No cause could be identified from the available data", confidence: "low", evidence: [] });
+      }
+      return {
+        domain: d.domain, healthy,
+        observed,
+        probable_causes: causes.filter((c) => c.confidence !== "low"),
+        hypotheses_to_verify: causes.filter((c) => c.confidence === "low"),
+        not_checked: notChecked,
+        evidence,
+        note: "observed = facts; probable_causes = supported by evidence; hypotheses_to_verify = plausible, not shown. Check before acting.",
+      };
     },
   },
   {
@@ -1852,7 +1879,7 @@ export const TOOLS: ToolDef[] = [
     title: "Why is a website slow?",
     description:
       "Measures a website several times (time to first byte, total time, size), checks compression and cache headers, and looks at the account's resource usage and slow-related errors " +
-      "(memory, execution time). Gives observations and hypotheses; a correlation is not a proof of cause.",
+      "(memory, execution time). Results are split into observed (measures and facts), probable_causes, hypotheses_to_verify and not_checked; a correlation is not a proof of cause.",
     input: { domain: z.string().describe("Domain of the account"), samples: z.number().int().min(1).max(5).default(3) },
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx, { domain, samples }) {
@@ -1866,6 +1893,9 @@ export const TOOLS: ToolDef[] = [
       const h = ok[0]?.headers ?? {};
       const observations: string[] = [];
       const hypotheses: string[] = [];
+      const probable: { cause: string; evidence: string[] }[] = [];
+      const notChecked: { what: string; reason: string }[] = [];
+      if (!ok.length) notChecked.push({ what: "timing", reason: runs[0]?.error ?? "no successful request" });
       const ttfb = med(ok.map((r) => r.ttfb_ms)), total = med(ok.map((r) => r.time_ms));
       if (ttfb !== null && ttfb > 800) { observations.push(`slow time to first byte (median ${ttfb} ms)`); hypotheses.push("the server spends time building the page (PHP, database, no page cache)"); }
       if (!/gzip|br|deflate/i.test(h["content-encoding"] ?? "")) observations.push("page not compressed for this request (the check asks for no compression; confirm with a browser)");
@@ -1877,16 +1907,23 @@ export const TOOLS: ToolDef[] = [
           .filter((u: any) => /cpu|memory|mem|process|entry|io|fault/i.test(`${u.id} ${u.description}`))
           .map((u: any) => ({ id: u.id, description: u.description, usage: u.usage, maximum: u.maximum }));
         for (const u of resources as any[]) if (u.maximum && u.usage / u.maximum > 0.8) { observations.push(`${u.description}: ${u.usage}/${u.maximum}`); hypotheses.push(`the account is close to its ${u.description} limit`); }
-      } catch { resources = "not available"; }
-      const errs = await ctx.client.uapi("Stats", "get_site_errors", { domain: new URL(url).hostname, maxlines: 200 }).then((r) => asList(r.data).map((e: any) => String(e.entry ?? ""))).catch(() => [] as string[]);
+      } catch (e) { resources = "not available"; notChecked.push({ what: "account resources (CPU, memory)", reason: (e as Error).message }); }
+      const errs = await ctx.client.uapi("Stats", "get_site_errors", { domain: new URL(url).hostname, maxlines: 200 }).then((r) => asList(r.data).map((e: any) => String(e.entry ?? ""))).catch((e) => { notChecked.push({ what: "error log", reason: (e as Error).message }); return [] as string[]; });
       const slowErrs = errs.filter((e) => /Allowed memory size|Maximum execution time|Timeout|timed out|Premature end/i.test(e));
-      if (slowErrs.length) { observations.push(`${slowErrs.length} memory/time-limit error(s) in the recent log`); hypotheses.push("scripts hit PHP limits (memory_limit, max_execution_time) — the code or a plugin may be too heavy"); }
+      if (slowErrs.length) {
+        observations.push(`${slowErrs.length} memory/time-limit error(s) in the recent log`);
+        probable.push({ cause: "Scripts hit PHP limits (memory_limit, max_execution_time): the code or a plugin is too heavy for the current limits", evidence: slowErrs.slice(0, 2).map((e) => e.slice(0, 200)) });
+      }
       return {
         url, samples: runs.map((r) => ({ status: r.status, ttfb_ms: r.ttfb_ms, total_ms: r.time_ms, bytes: r.bytes, error: r.error })),
         median: { ttfb_ms: ttfb, total_ms: total },
         headers: { "content-encoding": h["content-encoding"], "cache-control": h["cache-control"], server: h["server"] },
-        resources, observations, hypotheses,
-        note: "Measured from the hosting server itself: network time to visitors is not included. Correlation is not causation.",
+        resources,
+        observed: observations,
+        probable_causes: probable,
+        hypotheses_to_verify: hypotheses,
+        not_checked: [...notChecked, { what: "network time to visitors", reason: "measured from the hosting server itself" }],
+        note: "observed = measures; probable_causes = supported by log evidence; hypotheses_to_verify = correlations to check. Correlation is not causation.",
       };
     },
   },
@@ -1928,7 +1965,7 @@ export const TOOLS: ToolDef[] = [
     title: "Full check of the account",
     description:
       "One call for a full check: security audit, disk usage, recent errors per website, backups, and whether each website answers. " +
-      "Findings are ranked by severity, with their evidence and a recommended action. Each part runs on its own; a part that cannot run is reported.",
+      "Results: observed (problems actually seen, by severity, with evidence and a recommended action), hypotheses_to_verify (points to confirm), not_checked (parts that could not run).",
     input: { include_http: z.boolean().default(true).describe("Also open each website's home page") },
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx, { include_http }) {
@@ -1945,7 +1982,7 @@ export const TOOLS: ToolDef[] = [
     async run(ctx) {
       const s = await runScan(ctx, true);
       const status = s.summary.high ? "problem" : s.summary.medium ? "warning" : "ok";
-      return { measured_at: s.checked_at, status, summary: s.summary, top: s.findings.slice(0, 5), not_checked: s.not_checked };
+      return { measured_at: s.checked_at, status, summary: s.summary, top: s.observed.slice(0, 5), to_verify: s.hypotheses_to_verify, not_checked: s.not_checked };
     },
   },
   {
@@ -2219,6 +2256,190 @@ export const TOOLS: ToolDef[] = [
       if (!ctx.mail?.addresses.length || !ctx.dav) throw new CpanelError("No mailbox password configured in the settings file.", "unavailable");
     },
     run: (ctx, args) => ctx.dav!.contact(args),
+  },
+  // ================================================================ PHP compatibility (declared requirements only)
+  {
+    name: "php_compatibility_check",
+    title: "PHP compatibility before a version change",
+    description:
+      "Compares a target PHP version with what the website's components declare they need: composer.json and composer.lock (every package's 'php' requirement), " +
+      "WordPress core, plugins and themes ('Requires PHP'). The code itself is not analysed and configuration files are not read: " +
+      "a component can declare a version and still fail, or declare nothing. Use it to anticipate, then test.",
+    input: {
+      domain: z.string().optional().describe("Website (default: main domain)"),
+      target: z.string().regex(/^\d+\.\d+$/).optional().describe("Target PHP version, e.g. '8.4' (default: the site's current version)"),
+    },
+    probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
+    async run(ctx, { domain, target }) {
+      const d = await findDomain(ctx, domain);
+      const root = d.document_root ?? resolvePath(ctx, "public_html");
+      const current = (await phpByVhost(ctx))[d.domain]?.match(/(\d)(\d+)$/)?.slice(1).join(".");
+      const tgt = target ?? current;
+      if (!tgt) throw new CpanelError("Give 'target' (the site's current PHP version is unknown).", "api");
+      const tv = phpVersion(tgt);
+      const components: { component: string; source: string; declared?: string; status: "compatible" | "incompatible" | "not declared" | "unparsed"; reason?: string }[] = [];
+      const judge = (component: string, source: string, declared: string | undefined, minimumOnly = false) => {
+        if (!declared) return components.push({ component, source, status: "not declared" });
+        const ok = minimumOnly ? cmpVersion(tv, phpVersion(declared)) >= 0 : constraintAllows(declared, tv);
+        components.push({ component, source, declared, status: ok === undefined ? "unparsed" : ok ? "compatible" : "incompatible", reason: ok === false ? (minimumOnly ? `needs PHP ${declared} or newer` : `allows ${declared}`) : undefined });
+      };
+      const notChecked: { what: string; reason: string }[] = [];
+      const top = new Set((await listDir(ctx, root, false)).map((f) => f.name));
+      if (top.has("composer.json")) {
+        try { judge("project (composer.json)", "composer.json", JSON.parse(await readText(ctx, `${root}/composer.json`)).require?.php); } catch (e) { notChecked.push({ what: "composer.json", reason: (e as Error).message }); }
+      }
+      if (top.has("composer.lock")) {
+        try {
+          const lock = JSON.parse(await readText(ctx, `${root}/composer.lock`, PARTIAL_READ_MAX));
+          for (const p of [...(lock.packages ?? []), ...(lock["packages-dev"] ?? [])].slice(0, 500)) judge(`${p.name} ${p.version ?? ""}`.trim(), "composer.lock", p.require?.php);
+        } catch (e) { notChecked.push({ what: "composer.lock", reason: (e as Error).message }); }
+      }
+      if (top.has("wp-includes")) {
+        const v = await readText(ctx, `${root}/wp-includes/version.php`).catch(() => "");
+        judge(`WordPress ${v.match(/\$wp_version\s*=\s*'([^']+)'/)?.[1] ?? ""}`.trim(), "wp-includes/version.php", v.match(/\$required_php_version\s*=\s*'([^']+)'/)?.[1], true);
+        for (const kind of ["plugins", "themes"] as const) {
+          try {
+            const r: any = await wpComponents(ctx, root, kind);
+            for (const c of r[kind]) judge(`${kind === "plugins" ? "plugin" : "theme"} ${c.plugin_name ?? c.theme_name ?? c.folder ?? c.file} ${c.version ?? ""}`.trim(), `wp-content/${kind}`, c.requires_php, true);
+          } catch (e) { notChecked.push({ what: `WordPress ${kind}`, reason: (e as Error).message }); }
+        }
+      }
+      if (!components.length) notChecked.push({ what: "components", reason: "no composer.json, composer.lock or WordPress found at the root of the site" });
+      const count = (s: string) => components.filter((c) => c.status === s).length;
+      return {
+        domain: d.domain, current_php: current, target_php: tgt,
+        verdict: count("incompatible") ? "incompatible components declared" : components.length ? "no declared incompatibility" : "nothing to compare",
+        summary: { compatible: count("compatible"), incompatible: count("incompatible"), not_declared: count("not declared"), unparsed: count("unparsed") },
+        incompatible: components.filter((c) => c.status === "incompatible"),
+        components: components.filter((c) => c.status !== "incompatible").slice(0, 200),
+        not_checked: notChecked,
+        limits: "Based on declared requirements only (target treated as its latest patch release). 'No declared incompatibility' is not a guarantee: test on a copy or with website_snapshot_take / website_checks_run before and after the change.",
+      };
+    },
+  },
+  // ================================================================ custom checks after an intervention
+  {
+    name: "website_checks_run",
+    title: "Run custom checks on the websites",
+    description:
+      "Runs a list of checks on addresses of the account — expected status, expected redirect, text that must or must not appear, maximum response time — " +
+      "and reports the errors that appeared in the logs since a given time. A list can be saved under a name and run again later (kept on the MCP server, not in cPanel). " +
+      "Only the account's own domains can be contacted.",
+    input: {
+      checks: z.array(z.object({
+        url: z.string(),
+        expect_status: z.number().int().min(100).max(599).optional(),
+        expect_redirect_to: z.string().optional().describe("Final address expected after redirects"),
+        expect_text: z.string().max(200).optional(),
+        absent_text: z.string().max(200).optional().describe("Text that must NOT appear (e.g. 'Fatal error')"),
+        max_time_ms: z.number().int().min(100).max(30000).optional(),
+      })).max(30).optional(),
+      suite: z.string().max(40).optional().describe("Run a saved list instead of 'checks'"),
+      save_as: z.string().max(40).optional().describe("Save 'checks' under this name"),
+      errors_since: z.string().optional().describe("Also report log errors since: 20m, 2h, a date…"),
+    },
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx, { checks, suite, save_as, errors_since }) {
+      const suites = loadSuites(ctx);
+      const list = suite ? suites[suite] : checks;
+      if (!list?.length) throw new CpanelError(suite ? `Unknown suite "${suite}". Saved: ${Object.keys(suites).join(", ") || "none"}` : "Give 'checks' or 'suite'.", "api");
+      const allowed = await accountHosts(ctx);
+      for (const c of list as any[]) checkUrl(c.url, allowed); // refuse before any request
+      if (save_as && checks) saveSuites(ctx, { ...suites, [save_as]: checks });
+      const budget = new HttpBudget(list.length * (HTTP_LIMITS.maxRedirects + 1));
+      const results = [];
+      for (const c of list) {
+        const r = await fetchChecked(c.url, allowed, { budget, impl: ctx.http });
+        const fails: string[] = [];
+        if (r.error) fails.push(r.error);
+        if (c.expect_status !== undefined && r.status !== c.expect_status) fails.push(`status ${r.status}, expected ${c.expect_status}`);
+        else if (c.expect_status === undefined && !(r.status >= 200 && r.status < 400)) fails.push(`status ${r.status}`);
+        if (c.expect_redirect_to && normUrl(r.final_url) !== normUrl(c.expect_redirect_to)) fails.push(`ends at ${r.final_url}, expected ${c.expect_redirect_to}`);
+        if (c.expect_text && !r.body?.includes(c.expect_text)) fails.push(`text "${c.expect_text}" not found`);
+        if (c.absent_text && r.body?.includes(c.absent_text)) fails.push(`text "${c.absent_text}" found`);
+        if (c.max_time_ms && r.time_ms > c.max_time_ms) fails.push(`took ${r.time_ms} ms (max ${c.max_time_ms})`);
+        results.push({ url: c.url, passed: !fails.length, status: r.status, final_url: r.final_url, time_ms: r.time_ms, failures: fails });
+      }
+      let new_errors: unknown;
+      if (errors_since) {
+        const after = parseSince(errors_since);
+        const domains: string[] = [...new Set<string>(list.map((c: any) => new URL(checkUrl(c.url, allowed).href).hostname.replace(/^www\./, "")))];
+        new_errors = [];
+        for (const dn of domains) {
+          try {
+            const e = asList((await ctx.client.uapi("Stats", "get_site_errors", { domain: dn, maxlines: 300 })).data).filter((x: any) => Number(x.date ?? 0) >= after).map((x: any) => String(x.entry ?? ""));
+            (new_errors as any[]).push({ domain: dn, count: e.length, ...(e.length ? { frequent: summariseErrors(e).frequent } : {}) });
+          } catch (err) { (new_errors as any[]).push({ domain: dn, not_checked: (err as Error).message }); }
+        }
+      }
+      const failed = results.filter((r) => !r.passed).length + (Array.isArray(new_errors) ? (new_errors as any[]).filter((x) => x.count).length : 0);
+      return { run_at: new Date().toISOString(), suite: suite ?? save_as, verdict: failed ? "failures" : "all checks passed", passed: results.filter((r) => r.passed).length, failed: results.filter((r) => !r.passed).length, results, new_errors };
+    },
+  },
+  {
+    name: "website_checks_list",
+    title: "Saved check lists",
+    description: "Check lists saved with website_checks_run (save_as): name, number of checks and addresses.",
+    input: {},
+    probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
+    async run(ctx) {
+      return Object.entries(loadSuites(ctx)).map(([name, checks]) => ({ name, checks: checks.length, urls: checks.map((c: any) => c.url) }));
+    },
+  },
+  // ================================================================ backup contents
+  {
+    name: "backups_contents_check",
+    title: "Are important files in the backups?",
+    description:
+      "Checks, for important files or folders, which server backups contain them, the newest backup date and size, and flags files missing from every backup " +
+      "or empty in the backup while present now. The backup system lists contents; archives are not opened, so this is not a full integrity or restore test.",
+    input: {
+      paths: z.array(z.string()).max(20).optional().describe("Files or folders, relative to the home directory (default: the index page of each website)"),
+      max_age_days: z.number().int().min(1).max(90).default(7),
+    },
+    probe: (ctx) => ctx.client.uapi("Restore", "directory_listing", { path: "/" }),
+    async run(ctx, { paths, max_age_days }) {
+      const home = (ctx.home ?? `/home/${ctx.cfg.username}`).replace(/\/$/, "");
+      let targets: string[] | undefined = paths?.map((p: string) => resolvePath(ctx, p));
+      if (!targets?.length) {
+        targets = [];
+        const roots = [...new Set((await collectDomains(ctx)).map((d) => d.document_root).filter(Boolean) as string[])];
+        for (const r of roots.slice(0, 10)) {
+          const idx = (await listDir(ctx, r, false).catch(() => [])).find((f) => /^index\.(php|html?)$/i.test(f.name));
+          if (idx) targets.push(idx.path);
+        }
+      }
+      const rows = [];
+      for (const abs of targets) {
+        const rel = abs.slice(home.length) || "/";
+        const row: any = { path: abs, findings: [] as { severity: string; message: string }[] };
+        try {
+          const list = asList((await ctx.client.uapi("Restore", "query_file_info", { path: rel, exists: 1 })).data);
+          const dated = list.map((b: any) => ({ backup: b.backupID ?? b.backup_id, date: Number(b.mtime ?? 0) || Date.parse(String(b.backupID ?? "").match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? "") / 1000, size: b.size !== undefined ? Number(b.size) : undefined }))
+            .sort((a, b) => (b.date || 0) - (a.date || 0));
+          row.in_backups = dated.length;
+          row.newest = dated[0] ? { backup: dated[0].backup, date: dated[0].date ? new Date(dated[0].date * 1000).toISOString().slice(0, 10) : undefined, size: dated[0].size } : undefined;
+          let current: number | undefined;
+          try { current = Number((await ctx.client.uapi("Fileman", "get_file_information", { path: abs })).data?.size); } catch { /* gone */ }
+          row.current_size = current;
+          if (!dated.length) row.findings.push({ severity: "high", message: "not found in any backup" });
+          else {
+            if (dated[0].size === 0 && current) row.findings.push({ severity: "medium", message: "empty in the newest backup while it is not empty now" });
+            const age = dated[0].date ? Math.floor(Date.now() / 1000 - dated[0].date) / 86400 : undefined;
+            if (age !== undefined && age > max_age_days) row.findings.push({ severity: "medium", message: `newest backup containing it is ${Math.floor(age)} days old` });
+          }
+        } catch (e) {
+          row.not_checked = (e as Error).message;
+        }
+        rows.push(row);
+      }
+      return {
+        level: "contents listed by the hosting backup system (archives not opened, no restore test)",
+        checked: rows.length,
+        problems: rows.reduce((n, r) => n + r.findings.length, 0),
+        files: rows,
+      };
+    },
   },
   {
     name: "api_search",
@@ -2543,10 +2764,14 @@ async function runScan(ctx: Context, includeHttp: boolean) {
   }
   const order = { high: 0, medium: 1, low: 2, info: 3 };
   findings.sort((a, b) => order[a.severity] - order[b.severity]);
+  const observed = findings.filter((f) => f.severity !== "info");
   return {
     checked_at: new Date().toISOString(),
-    summary: { high: findings.filter((f) => f.severity === "high").length, medium: findings.filter((f) => f.severity === "medium").length, low: findings.filter((f) => f.severity === "low").length },
-    findings, not_checked: notChecked,
+    summary: { high: observed.filter((f) => f.severity === "high").length, medium: observed.filter((f) => f.severity === "medium").length, low: observed.filter((f) => f.severity === "low").length },
+    observed,
+    hypotheses_to_verify: findings.filter((f) => f.severity === "info").map((f) => ({ ...f, to_verify: true })),
+    not_checked: notChecked,
+    note: "observed = problems actually seen by a tool (with evidence); hypotheses_to_verify = points the user must confirm; not_checked = parts that could not run. For causes, run diagnostics_site_get on a domain.",
   };
 }
 
@@ -2692,3 +2917,78 @@ export function cronInWords(min: string, hour: string, dom: string, mon: string,
   if (at && /^\d+$/.test(dom) && all(mon) && all(dow)) return `on day ${dom} of every month ${at}`;
   return `cron: ${[min, hour, dom, mon, dow].join(" ")}`;
 }
+
+// ---------------------------------------------------------------- PHP version constraints (Composer syntax, simplified)
+
+type Ver = [number, number, number];
+/** "8.3" → [8, 3, 99]: a target minor version is treated as its latest patch release. */
+export function phpVersion(v: string): Ver {
+  const m = v.trim().replace(/^v/i, "").match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+  if (!m) return [0, 0, 0];
+  return [Number(m[1]), m[2] !== undefined ? Number(m[2]) : 0, m[3] !== undefined ? Number(m[3]) : m[2] !== undefined ? 99 : 0];
+}
+const lower = (v: string): Ver => {
+  const m = v.trim().replace(/^v/i, "").match(/^(\d+)(?:\.(\d+|\*|x))?(?:\.(\d+|\*|x))?/i)!;
+  const n = (x?: string) => (x === undefined || /[*x]/i.test(x) ? 0 : Number(x));
+  return [Number(m[1]), n(m[2]), n(m[3])];
+};
+export function cmpVersion(a: Ver, b: Ver) {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+/** True / false if the Composer-style constraint allows version t; undefined if it cannot be read. */
+export function constraintAllows(constraint: string, t: Ver): boolean | undefined {
+  const alts = constraint.split(/\s*\|\|?\s*/).filter(Boolean);
+  if (!alts.length) return undefined;
+  let anyParsed = false;
+  for (const alt of alts) {
+    const range = alt.match(/^\s*([\d.]+)\s+-\s+([\d.]+)\s*$/);
+    const parts = range ? [`>=${range[1]}`, `<=${range[2]}`] : alt.split(/[\s,]+/).filter(Boolean);
+    let ok = true, parsed = true;
+    for (const p of parts) {
+      const m = p.match(/^(>=|<=|>|<|==|=|!=|\^|~)?\s*v?(\d+(?:\.(?:\d+|\*|x))?(?:\.(?:\d+|\*|x))?)(?:@\w+)?$/i);
+      if (p === "*") continue;
+      if (!m) { parsed = false; break; }
+      const op = m[1] ?? "";
+      const raw = m[2];
+      const lo = lower(raw);
+      const segs = raw.split(".").length;
+      const c = (x: Ver) => cmpVersion(t, x);
+      if (op === ">=") ok &&= c(lo) >= 0;
+      else if (op === ">") ok &&= c(lo) > 0;
+      else if (op === "<=") ok &&= segs < 3 ? cmpVersion([t[0], t[1], 0], lo) <= 0 : c(lo) <= 0;
+      else if (op === "<") ok &&= cmpVersion([t[0], t[1], segs < 3 ? 0 : t[2]], lo) < 0;
+      else if (op === "!=") ok &&= c(lo) !== 0;
+      else if (op === "^") ok &&= c(lo) >= 0 && (lo[0] > 0 ? t[0] === lo[0] : t[1] === lo[1]);
+      else if (op === "~") ok &&= c(lo) >= 0 && (segs >= 3 ? t[0] === lo[0] && t[1] === lo[1] : t[0] === lo[0]);
+      else {
+        // bare version or wildcard: same major (and minor if given)
+        ok &&= t[0] === lo[0] && (segs < 2 || /[*x]/i.test(raw.split(".")[1] ?? "") || t[1] === lo[1]);
+      }
+    }
+    if (!parsed) continue;
+    anyParsed = true;
+    if (ok) return true;
+  }
+  return anyParsed ? false : undefined;
+}
+
+// ---------------------------------------------------------------- saved check lists
+
+const memorySuites: Record<string, any[]> = {};
+function suitesFile(ctx: Context) {
+  return ctx.settings ? join(dirname(ctx.settings.statePath), "checks.json") : undefined;
+}
+function loadSuites(ctx: Context): Record<string, any[]> {
+  const f = suitesFile(ctx);
+  if (!f) return memorySuites;
+  try { return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {}; } catch { return {}; }
+}
+function saveSuites(ctx: Context, s: Record<string, any[]>) {
+  const f = suitesFile(ctx);
+  const kept = Object.fromEntries(Object.entries(s).slice(-30));
+  if (!f) { Object.assign(memorySuites, kept); return; }
+  mkdirSync(dirname(f), { recursive: true, mode: 0o700 });
+  writeFileSync(f, JSON.stringify(kept, null, 1), { mode: 0o600 });
+}
+const normUrl = (u?: string) => (u ?? "").replace(/\/+$/, "").replace(/^http:\/\//, "https://").toLowerCase();

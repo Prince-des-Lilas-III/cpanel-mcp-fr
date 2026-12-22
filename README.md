@@ -405,11 +405,14 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   └── history_changes_list ......... [v2] since, tool: actions done by the MCP server: date, tool, target, result, who confirmed; never passwords or tokens
 ├── output
 │   └── output_page_get .............. cursor: next page of a result too long for one answer (60,000 characters per page); pages kept 10 minutes in memory, for the client that asked, never on disk
-└── permissions                   (the AI asks, only the user accepts (confirmation window of the client); offered only when a profile hides tools; off with "permission_requests": false)
-    ├── permissions_request .......... kind, toolsets, reason, duration_minutes: asks the user, in a confirmation window of their client, for branches hidden by the profile: duration chosen by the user (default: this session) or 'always' if they tick it (saved in the settings file); the AI's reason is shown as unverified; not offered without a profile, when turned off, or in remote mode
-    ├── permissions_list ............. permissions granted: branches, until when, permanent or not, reason given
-    ├── permissions_revoke ........... toolsets: removes permissions (session and permanent) without confirmation, since access shrinks; 'all' removes everything
-    └── permissions_request (write) ... [v2] same request to unlock write tools, once v2 exists; each sensitive action keeps its own confirmation
+├── permissions                   (the AI asks, only the user accepts (confirmation window of the client); offered only when a profile hides tools; off with "permission_requests": false)
+│   ├── permissions_request .......... kind, toolsets, reason, duration_minutes: asks the user, in a confirmation window of their client, for branches hidden by the profile: duration chosen by the user (default: this session) or 'always' if they tick it (saved in the settings file); the AI's reason is shown as unverified; not offered without a profile, when turned off, or in remote mode
+│   ├── permissions_list ............. permissions granted: branches, until when, permanent or not, reason given
+│   ├── permissions_revoke ........... toolsets: removes permissions (session and permanent) without confirmation, since access shrinks; 'all' removes everything
+│   └── permissions_request (write) ... [v2] same request to unlock write tools, once v2 exists; each sensitive action keeps its own confirmation
+└── connector                     (protects the connector when it runs on the cPanel account it manages: its folder is never readable; any change concerning it needs the user's approval, action by action)
+    ├── connector_protection_get ..... what belongs to the connector and is protected: folders (code, settings, connections, document root of its domain with the Passenger .htaccess), domain (public address), declared API tokens; always available
+    └── connector_change_confirm (garde-fou) ... [v2] Appliqué par tous les outils d'écriture : une action qui touche un fichier du connecteur, un dossier parent (suppression, déplacement), son domaine (SSL, DNS, redirection, racine, PHP, ModSecurity, suppression), un domaine parent (zone DNS, suppression), son jeton d'API, son application Node.js ou une tâche cron dans son dossier est refusée, sauf accord de l'utilisateur dans la fenêtre de confirmation, pour cette action seulement (ni durée, ni « toujours », permissions_request ne la couvre pas). "ask": false = toujours refusée. Code et tests prêts, branché sur les outils v2
 ```
 
 | Tool | cPanel API / protocol |
@@ -764,6 +767,25 @@ When a profile hides tools, the AI can ask for more with `permissions_request`. 
 - Turn requests off with `"permission_requests": false` in the settings file: `permissions_request` disappears, `permissions_list` and `permissions_revoke` stay.
 - Not offered without a profile (nothing to unlock), nor in remote mode for now.
 - Write tools (v2) will use the same request; each sensitive action will still keep its own confirmation.
+
+### Protection of the connector itself
+
+When the connector runs on the cPanel account it manages (remote mode), the AI must not be able to break it or weaken it through cPanel. What belongs to it is found by itself: the folder it runs from, the settings and connections folders, its domain (from `public_url`) and that domain's document root (Passenger `.htaccess`). `connector_protection_get` shows the list.
+
+- Its files are never listed or read: they hold the API token and the connections.
+- Any write action (v2) that touches them is refused unless you allow it in your client's confirmation window, **for that action only**: no duration, no "always", and a permission granted with `permissions_request` does not cover it. This covers files in its folders, deleting or moving a parent folder, its domain's SSL certificate, DNS records, redirects, document root, PHP or ModSecurity settings, the DNS zone or deletion of a parent domain, its API token, its Node.js app and cron jobs that run in its folder.
+- Declare more, or the connector's place if it is not found by itself, in the settings file:
+
+```json
+"connector_protection": {
+  "paths": ["mcp-app"],
+  "domains": ["mcp.example.com"],
+  "token_names": ["mcp-connector"],
+  "ask": true
+}
+```
+
+`"ask": false` refuses such changes in all cases, without asking. Declared folders are also never readable.
 
 ## Environment variables
 

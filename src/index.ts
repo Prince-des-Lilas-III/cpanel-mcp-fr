@@ -20,7 +20,7 @@ async function main() {
     process.exit(1);
   }
   const settings = loadSettings();
-  cfg.fileDenyPatterns.push(...settings.files.deny.map((p) => p.toLowerCase()));
+  cfg.fileDenyPatterns.push(...settings.files.deny.map((p) => p.toLowerCase()), ...settings.connectorProtection.paths.map((p) => (p.startsWith("/") ? p : `/home/${cfg.username}/${p.replace(/^~\//, "")}`).replace(/\/+$/, "").toLowerCase()));
   for (const w of settings.warnings) console.error(`[cpanel-mcp-fr] warning: ${w}`);
   const client = new CpanelClient(cfg);
   const ctx: Context = { client, cfg, settings, mail: new MailService(settings, client, cfg.host), dav: new DavService(settings, cfg.host) };

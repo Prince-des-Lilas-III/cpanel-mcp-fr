@@ -16,6 +16,8 @@ import { checkUrl, fetchChecked, hostsFrom, HttpBudget, HTTP_LIMITS, HttpResult,
 
 export interface Context {
   client: CpanelClient;
+  /** What belongs to the connector on the account (connector.ts), computed once */
+  footprint?: import("./connector.js").Footprint;
   cfg: Config;
   /** Filled by detection: main domain and home directory of the account */
   mainDomain?: string;
@@ -60,7 +62,7 @@ function summariseFilter(f: any) {
   return { name: f.filtername ?? f.name, enabled: f.enabled === undefined ? undefined : !!Number(f.enabled), rules, actions };
 }
 
-interface DomainInfo {
+export interface DomainInfo {
   domain: string;
   type: "main" | "addon" | "sub" | "parked";
   document_root?: string;
@@ -77,7 +79,7 @@ function formatRedirect(r: any) {
 }
 
 /** Domains with document roots, SSL status and redirects, from several read calls (each optional except the list). */
-async function collectDomains(ctx: Context): Promise<DomainInfo[]> {
+export async function collectDomains(ctx: Context): Promise<DomainInfo[]> {
   const list = (await ctx.client.uapi("DomainInfo", "list_domains")).data ?? {};
   const roots = new Map<string, string>();
   const home = (ctx.home ?? `/home/${ctx.cfg.username}`).replace(/\/$/, "");
@@ -181,6 +183,15 @@ function resolvePath(ctx: Context, input: string): string {
 }
 
 export const TOOLS: ToolDef[] = [
+  {
+    name: "connector_protection_get",
+    title: "What belongs to the connector and is protected",
+    description:
+      "Folders, domains and API tokens of this connector on the account. Their files are never readable; changing them, or their domain's SSL, DNS, document root or Node.js app, needs the user's confirmation for each action",
+    input: {},
+    probe: async () => true,
+    run: async (ctx) => (await import("./connector.js")).connectorProtectionReport(ctx),
+  },
   {
     name: "account_overview_get",
     title: "Overview of the account",

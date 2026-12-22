@@ -31,6 +31,9 @@ export interface Settings {
   granted: { toolsets: string[] };
   /** permission_requests: false = the AI can never ask for more tools (permissions_request is not offered) */
   permissionRequests: boolean;
+  /** What belongs to the connector on the cPanel account, on top of what is found by itself in remote mode.
+   *  ask: false = changes to it are always refused, even with the user's confirmation. */
+  connectorProtection: { paths: string[]; domains: string[]; tokenNames: string[]; ask: boolean };
   /** Long results cut into pages (output_page_get) */
   pagination: { enabled: boolean; ttlMinutes: number };
 }
@@ -95,6 +98,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     pagination: { enabled: true, ttlMinutes: 10 },
     granted: { toolsets: [] },
     permissionRequests: true,
+    connectorProtection: { paths: [], domains: [], tokenNames: [], ask: true },
     remote: {
       allowedRedirects: ["claude"],
       accessTokenSeconds: 3600,
@@ -151,6 +155,11 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   if (Array.isArray(raw?.toolsets)) s.toolsets = raw.toolsets.filter((x: unknown) => typeof x === "string");
 
   if (typeof raw?.permission_requests === "boolean") s.permissionRequests = raw.permission_requests;
+  {
+    const cp = raw?.connector_protection ?? {};
+    const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : []);
+    s.connectorProtection = { paths: strs(cp.paths), domains: strs(cp.domains).map((d) => d.toLowerCase()), tokenNames: strs(cp.token_names), ask: cp.ask !== false };
+  }
   if (Array.isArray(raw?.granted?.toolsets)) s.granted.toolsets = raw.granted.toolsets.filter((x: unknown) => typeof x === "string");
 
   const pg = raw?.pagination ?? {};

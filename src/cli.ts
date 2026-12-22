@@ -35,7 +35,7 @@ export async function runRemote() {
   if (settings.cpanel.username) env.CPANEL_USERNAME ??= settings.cpanel.username;
   if (settings.cpanel.api_token) env.CPANEL_API_TOKEN ??= settings.cpanel.api_token;
   const cfg = loadConfig(env);
-  cfg.fileDenyPatterns.push(...settings.files.deny.map((p) => p.toLowerCase()), ...selfDenyPatterns(settings));
+  cfg.fileDenyPatterns.push(...settings.files.deny.map((p) => p.toLowerCase()), ...settings.connectorProtection.paths.map((p) => (p.startsWith("/") ? p : `/home/${cfg.username}/${p.replace(/^~\//, "")}`).replace(/\/+$/, "").toLowerCase()), ...selfDenyPatterns(settings));
 
   const client = new CpanelClient(cfg);
   const ctx: Context = { client, cfg, settings, mail: new MailService(settings, client, cfg.host), dav: new DavService(settings, cfg.host), remoteMode: true };

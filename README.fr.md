@@ -403,11 +403,14 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   └── history_changes_list ......... [v2] since, tool : Actions réalisées : date, outil, cible, résultat, qui a confirmé ; mots de passe et jetons jamais enregistrés
 ├── output
 │   └── output_page_get .............. cursor : Page suivante d'un résultat trop long (60 000 caractères par page) ; pages gardées 10 minutes en mémoire, pour le client qui a demandé, jamais sur disque
-└── permissions                   (l'IA demande, seul l'utilisateur accepte (fenêtre de confirmation du client) ; proposé seulement quand un profil masque des outils ; désactivable avec "permission_requests": false)
-    ├── permissions_request .......... kind, toolsets, reason, duration_minutes : Demande l'accès à des branches masquées par le profil ; l'utilisateur choisit la durée (par défaut : la session) ou coche « toujours » (enregistré dans le fichier de paramétrage). Raison de l'IA affichée comme non vérifiée ; refus si le client ne sait pas afficher la confirmation ; après 3 refus en 10 minutes, plus de demande pendant 10 minutes
-    ├── permissions_list ............. Autorisations accordées : branches, jusqu'à quand, permanentes ou non, raison donnée
-    ├── permissions_revoke ........... toolsets : Retire des autorisations (session et permanentes), sans confirmation puisque l'accès diminue ; « all » retire tout
-    └── permissions_request (write) ... [v2] Même demande pour débloquer les outils d'écriture (v2) : branchée quand la v2 existera ; chaque action sensible gardera sa propre confirmation
+├── permissions                   (l'IA demande, seul l'utilisateur accepte (fenêtre de confirmation du client) ; proposé seulement quand un profil masque des outils ; désactivable avec "permission_requests": false)
+│   ├── permissions_request .......... kind, toolsets, reason, duration_minutes : Demande l'accès à des branches masquées par le profil ; l'utilisateur choisit la durée (par défaut : la session) ou coche « toujours » (enregistré dans le fichier de paramétrage). Raison de l'IA affichée comme non vérifiée ; refus si le client ne sait pas afficher la confirmation ; après 3 refus en 10 minutes, plus de demande pendant 10 minutes
+│   ├── permissions_list ............. Autorisations accordées : branches, jusqu'à quand, permanentes ou non, raison donnée
+│   ├── permissions_revoke ........... toolsets : Retire des autorisations (session et permanentes), sans confirmation puisque l'accès diminue ; « all » retire tout
+│   └── permissions_request (write) ... [v2] Même demande pour débloquer les outils d'écriture (v2) : branchée quand la v2 existera ; chaque action sensible gardera sa propre confirmation
+└── connector                     (protège le connecteur quand il est installé sur le compte cPanel qu'il gère : son dossier n'est jamais lisible ; toute modification qui le concerne demande l'accord de l'utilisateur, action par action)
+    ├── connector_protection_get ..... Ce qui appartient au connecteur et est protégé : dossiers (code, paramétrage, connexions, racine de son domaine avec le .htaccess de Passenger), domaine (adresse publique), jetons d'API déclarés. Toujours disponible
+    └── connector_change_confirm (garde-fou) ... [v2] Appliqué par tous les outils d'écriture : une action qui touche un fichier du connecteur, un dossier parent (suppression, déplacement), son domaine (SSL, DNS, redirection, racine, PHP, ModSecurity, suppression), un domaine parent (zone DNS, suppression), son jeton d'API, son application Node.js ou une tâche cron dans son dossier est refusée, sauf accord de l'utilisateur dans la fenêtre de confirmation, pour cette action seulement (ni durée, ni « toujours », permissions_request ne la couvre pas). "ask": false = toujours refusée. Code et tests prêts, branché sur les outils v2
 ```
 
 | Outil | API cPanel / protocole |
@@ -762,6 +765,25 @@ Quand un profil masque des outils, l'IA peut en demander d'autres avec `permissi
 - Désactiver les demandes avec `"permission_requests": false` dans le fichier de paramétrage : `permissions_request` disparaît, `permissions_list` et `permissions_revoke` restent.
 - Pas proposé sans profil (rien à débloquer), ni en mode distant pour l'instant.
 - Les outils d'écriture (v2) utiliseront la même demande ; chaque action sensible gardera en plus sa propre confirmation.
+
+### Protection du connecteur lui-même
+
+Quand le connecteur est installé sur le compte cPanel qu'il gère (mode distant), l'IA ne doit pas pouvoir le casser ni l'affaiblir en passant par cPanel. Ce qui lui appartient est trouvé tout seul : le dossier d'où il tourne, les dossiers du paramétrage et des connexions, son domaine (d'après `public_url`) et la racine de ce domaine (`.htaccess` de Passenger). `connector_protection_get` en donne la liste.
+
+- Ses fichiers ne sont jamais listés ni lus : ils contiennent le jeton d'API et les connexions.
+- Toute action d'écriture (v2) qui les touche est refusée, sauf si vous l'autorisez dans la fenêtre de confirmation de votre client, **pour cette action seulement** : ni durée, ni « toujours », et une autorisation donnée avec `permissions_request` ne la couvre pas. Sont concernés : les fichiers de ses dossiers, la suppression ou le déplacement d'un dossier parent, le certificat SSL de son domaine, ses enregistrements DNS, redirections, racine, réglages PHP ou ModSecurity, la zone DNS ou la suppression d'un domaine parent, son jeton d'API, son application Node.js et les tâches cron qui tournent dans son dossier.
+- Pour en déclarer davantage, ou indiquer l'emplacement du connecteur s'il n'est pas trouvé tout seul, dans le fichier de paramétrage :
+
+```json
+"connector_protection": {
+  "paths": ["mcp-app"],
+  "domains": ["mcp.example.com"],
+  "token_names": ["mcp-connector"],
+  "ask": true
+}
+```
+
+`"ask": false` refuse ces modifications dans tous les cas, sans rien demander. Les dossiers déclarés ne sont jamais lisibles non plus.
 
 ## Variables d'environnement
 

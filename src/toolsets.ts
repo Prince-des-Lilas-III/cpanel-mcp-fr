@@ -8,7 +8,7 @@ export const TOOLSET_PRESETS: Record<string, string[]> = {
   database: ["mysql"],
 };
 /** Always available, whatever the profile: orientation and paging. */
-const CORE = new Set(["capabilities_get", "account_overview_get", "output_page_get", "api_search", "permissions_request", "permissions_list", "permissions_revoke"]);
+const CORE = new Set(["capabilities_get", "account_overview_get", "output_page_get", "api_search", "permissions_request", "permissions_list", "permissions_revoke", "connector_protection_get"]);
 
 export const branchOf = (tool: string) => tool.split("_")[0];
 

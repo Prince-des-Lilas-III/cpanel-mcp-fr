@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.23.0 — 2026-12-22
+
+### Added
+- Protection of the connector itself: `connector_protection_get` lists what belongs to the connector on the account (its folders, the document root and domain of its public address, declared API tokens). A guard, `confirmConnectorChange`, ready for the v2 write tools, refuses any change touching it unless the user allows it in the confirmation window, for that action only; `permissions_request` never covers it. New settings section `connector_protection` (`paths`, `domains`, `token_names`, `ask`); declared folders are also never readable.
+
 ## 0.22.0 — 2026-12-22
 
 ### Added

@@ -555,6 +555,7 @@ Vous pouvez choisir un autre emplacement avec la variable d'environnement `CPANE
 
 - Le serveur IMAP est trouvé automatiquement via cPanel. Si besoin, ajoutez `"imap_host"` et `"imap_port"` à un compte.
 - Les pièces jointes récupérées avec `email_attachments_get` sont enregistrées dans `~/Downloads/cpanel-mcp-fr/<adresse>/<dossier>-<uid>/` (sans jamais écraser un fichier existant). Changez ce dossier avec `"mail": { "attachments_dir": "…" }` et la taille maximale (25 Mo par défaut) avec `"max_attachment_bytes"`. Le contenu des fichiers n'est jamais lu ni transmis à l'IA.
+- Les résultats de plus de 60 000 caractères sont découpés en pages, lues avec `output_page_get`. Les pages restent en mémoire (jamais sur disque) 10 minutes, réservées au client qui a fait la demande. Réglez la durée avec `"pagination": { "ttl_minutes": 5 }` (1 à 60), ou coupez la pagination avec `"pagination": { "enabled": false }` : les résultats trop longs sont alors simplement tronqués et l'outil `output_page_get` disparaît.
 - `files.deny` ajoute des motifs de chemin jamais listés ni lus (comme `CPANEL_FILE_DENY`).
 - **Protégez le fichier** : sous macOS/Linux, lancez `chmod 600 ~/.config/cpanel-mcp-fr/config.json` (le serveur vous prévient sinon). Sous Windows, gardez-le dans votre profil utilisateur.
 - Un petit fichier `state.json` est créé à côté pour retenir le dernier message renvoyé par boîte (aucun contenu de message).

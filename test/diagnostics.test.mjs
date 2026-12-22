@@ -363,3 +363,13 @@ test("error logs since a time; account overview", async () => {
   assert.ok(o.tools.available.includes("account_overview_get"));
   assert.ok(o.tools.unavailable.length > 0);
 });
+
+test("pagination can be turned off in the settings file", async () => {
+  const settings = { path: "/tmp/x", found: true, warnings: [], mail: { accounts: [] }, files: { deny: [] }, statePath: "/tmp/cpmcp-test-state.json", cpanel: {}, remote: {}, pagination: { enabled: false, ttlMinutes: 10 } };
+  const { call, client } = await connect({ settings });
+  const names = (await client.listTools()).tools.map((t) => t.name);
+  assert.ok(!names.includes("output_page_get"));
+  const full = await call("files_read", { path: "public_html/big.log" });
+  assert.ok(!/cursor/.test(full.text));
+  assert.match(full.text, /pagination is off/);
+});

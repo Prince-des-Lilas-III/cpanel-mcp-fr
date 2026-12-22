@@ -20,5 +20,9 @@
       "private-folder",
       "backup.sql"
     ]
+  },
+  "pagination": {
+    "enabled": true,
+    "ttl_minutes": 10
   }
 }

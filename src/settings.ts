@@ -22,6 +22,8 @@ export interface Settings {
   cpanel: { host?: string; username?: string; api_token?: string };
   /** Remote (HTTP) mode */
   remote: RemoteSettings;
+  /** Long results cut into pages (output_page_get) */
+  pagination: { enabled: boolean; ttlMinutes: number };
 }
 
 export interface RemoteSettings {
@@ -81,6 +83,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     files: { deny: [] },
     statePath: join(dirname(path), "state.json"),
     cpanel: {},
+    pagination: { enabled: true, ttlMinutes: 10 },
     remote: {
       allowedRedirects: ["claude"],
       accessTokenSeconds: 3600,
@@ -131,6 +134,11 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
 
   const c = raw?.cpanel ?? {};
   for (const k of ["host", "username", "api_token"] as const) if (typeof c[k] === "string" && c[k]) s.cpanel[k] = c[k];
+
+  const pg = raw?.pagination ?? {};
+  if (typeof pg.enabled === "boolean") s.pagination.enabled = pg.enabled;
+  if (Number.isInteger(pg.ttl_minutes) && pg.ttl_minutes >= 1 && pg.ttl_minutes <= 60) s.pagination.ttlMinutes = pg.ttl_minutes;
+  else if (pg.ttl_minutes !== undefined) s.warnings.push("pagination.ttl_minutes must be a whole number from 1 to 60; default 10 used.");
 
   const r = raw?.remote ?? {};
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);

@@ -6,14 +6,14 @@ import { CpanelError } from "./cpanel.js";
 import { detect } from "./detection.js";
 import { Context } from "./tools.js";
 
-export const VERSION = "0.18.0";
+export const VERSION = "0.18.1";
 const MAX_OUTPUT = 60_000;
 
 // ---------------------------------------------------------------- pagination of long results
 // A result longer than MAX_OUTPUT is cut into pages. The other pages are kept in memory for
-// PAGE_TTL_MS, under an unguessable cursor bound to the client that asked (remote mode),
+// pagination.ttl_minutes (default 10), under an unguessable cursor bound to the client that asked (remote mode),
 // and read with output_page_get. Nothing is written to disk.
-const PAGE_TTL_MS = 10 * 60_000;
+const DEFAULT_TTL_MIN = 10;
 const PAGE_MAX_RESULTS = 20;
 const PAGE_MAX_TOTAL = 8 * 1024 * 1024;
 const pages = new Map<string, { owner: string; chunks: string[]; tool: string; expires: number }>();
@@ -37,13 +37,16 @@ function pageFooter(id: string, page: number, total: number) {
     : `\n[page ${page}/${total} — end]`;
 }
 
-function render(data: unknown, tool: string, extra?: any): string {
+function render(data: unknown, tool: string, extra?: any, opts: { enabled: boolean; ttlMinutes: number } = { enabled: true, ttlMinutes: DEFAULT_TTL_MIN }): string {
   const text = typeof data === "string" ? data : JSON.stringify(data, null, 2);
   if (text.length <= MAX_OUTPUT) return text;
+  if (!opts.enabled) {
+    return text.slice(0, MAX_OUTPUT) + `\n… [truncated: ${text.length - MAX_OUTPUT} more characters; pagination is off — narrow the request (filters, start_line/lines, search)]`;
+  }
   const chunks: string[] = [];
   for (let i = 0; i < text.length; i += MAX_OUTPUT) chunks.push(text.slice(i, i + MAX_OUTPUT));
   const id = randomBytes(12).toString("base64url");
-  pages.set(id, { owner: ownerOf(extra), chunks, tool, expires: Date.now() + PAGE_TTL_MS });
+  pages.set(id, { owner: ownerOf(extra), chunks, tool, expires: Date.now() + opts.ttlMinutes * 60_000 });
   sweepPages();
   return chunks[0] + pageFooter(id, 1, chunks.length);
 }
@@ -52,9 +55,10 @@ export type Detected = Awaited<ReturnType<typeof detect>>;
 
 /** `pre`: detection already done (remote mode builds one server per request). */
 export async function buildServer(ctx: Context, pre?: Detected) {
+  const pg = ctx.settings?.pagination ?? { enabled: true, ttlMinutes: DEFAULT_TTL_MIN };
   const { detection, tools } = pre ?? (await detect(ctx));
   ctx.detection = {
-    available: ["capabilities_get", "output_page_get", ...tools.map((t) => t.name)],
+    available: ["capabilities_get", ...(pg.enabled ? ["output_page_get"] : []), ...tools.map((t) => t.name)],
     unavailable: ((detection as any).tools ?? []).filter((t: any) => t.status !== "available").map((t: any) => ({ tool: t.name, reason: t.reason ?? t.status })),
   };
   const server = new McpServer({ name: "cpanel-mcp-fr", version: VERSION });
@@ -77,18 +81,18 @@ export async function buildServer(ctx: Context, pre?: Detected) {
           host: ctx.cfg.host,
           settings_file: ctx.settings ? { path: ctx.settings.path, found: ctx.settings.found, mailboxes: ctx.mail?.addresses ?? [], warnings: ctx.settings.warnings } : undefined,
           ...detection,
-        }, "capabilities_get", extra),
+        }, "capabilities_get", extra, pg),
       }],
     })
   );
 
-  server.registerTool(
+  if (pg.enabled) server.registerTool(
     "output_page_get",
     {
       title: "Next page of a long result",
       description:
         "When a result is too long, it is cut into pages and ends with a cursor. Call this tool with that cursor to get the next page. " +
-        "Pages are kept 10 minutes, in memory only, for the client that asked.",
+        `Pages are kept ${pg.ttlMinutes} minute(s), in memory only, for the client that asked.`,
       inputSchema: { cursor: z.string().describe("Cursor shown at the end of the previous page, e.g. 'Ab3x…:2'") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -98,7 +102,7 @@ export async function buildServer(ctx: Context, pre?: Detected) {
       const p = pages.get(id);
       const page = Number(n);
       if (!p || p.owner !== ownerOf(extra)) {
-        return { isError: true, content: [{ type: "text" as const, text: "Unknown or expired cursor (pages are kept 10 minutes). Call the tool again." }] };
+        return { isError: true, content: [{ type: "text" as const, text: `Unknown or expired cursor (pages are kept ${pg.ttlMinutes} minute(s)). Call the tool again.` }] };
       }
       if (!Number.isInteger(page) || page < 1 || page > p.chunks.length) {
         return { isError: true, content: [{ type: "text" as const, text: `This result has ${p.chunks.length} page(s).` }] };
@@ -118,7 +122,7 @@ export async function buildServer(ctx: Context, pre?: Detected) {
       },
       async (args: any, extra: any) => {
         try {
-          return { content: [{ type: "text" as const, text: render(await t.run(ctx, args ?? {}), t.name, extra) }] };
+          return { content: [{ type: "text" as const, text: render(await t.run(ctx, args ?? {}), t.name, extra, pg) }] };
         } catch (e) {
           const msg = e instanceof CpanelError ? e.message : `Unexpected error: ${(e as Error).message}`;
           return { isError: true, content: [{ type: "text" as const, text: msg }] };

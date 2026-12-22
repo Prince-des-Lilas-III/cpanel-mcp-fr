@@ -557,6 +557,7 @@ You can choose another location with the `CPANEL_MCP_CONFIG` environment variabl
 
 - The IMAP server is found automatically through cPanel. If needed, add `"imap_host"` and `"imap_port"` to an account.
 - Attachments fetched with `email_attachments_get` are saved in `~/Downloads/cpanel-mcp-fr/<address>/<folder>-<uid>/` (an existing file is never overwritten). Change the folder with `"mail": { "attachments_dir": "…" }` and the maximum size (25 MB by default) with `"max_attachment_bytes"`. File contents are never read or sent to the AI.
+- Results longer than 60,000 characters are cut into pages, read with `output_page_get`. Pages stay in memory (never on disk) for 10 minutes, only for the client that asked. Set the duration with `"pagination": { "ttl_minutes": 5 }` (1 to 60), or turn pagination off with `"pagination": { "enabled": false }`: long results are then simply truncated and the `output_page_get` tool disappears.
 - `files.deny` adds path patterns that are never listed or read (same as `CPANEL_FILE_DENY`).
 - **Protect the file**: on macOS/Linux run `chmod 600 ~/.config/cpanel-mcp-fr/config.json` (the server warns you otherwise). On Windows, keep it in your user profile.
 - A small `state.json` is created next to it to remember the last message returned per mailbox (no message content).

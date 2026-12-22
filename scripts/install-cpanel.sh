@@ -62,13 +62,15 @@ uapi_err() { pj 'r=d.get("result",d); print("; ".join(r.get("errors") or ["unkno
 
 # Domains of the account → parent domain of the subdomain (longest match)
 DOMAINS_JSON="$(uapi_json DomainInfo list_domains)"
-read -r ROOT EXISTS < <(printf '%s' "$DOMAINS_JSON" | pj "
+# (no process substitution: the cPanel Terminal runs in CageFS, without /dev/fd)
+FOUND="$(printf '%s' "$DOMAINS_JSON" | pj "
 r=d.get('result',d)['data']; dom='$DOMAIN'
 roots=[r.get('main_domain')]+list(r.get('addon_domains') or [])
 subs=set(r.get('sub_domains') or [])
 cands=[x for x in roots if x and dom.endswith('.'+x)]
 root=max(cands,key=len) if cands else ''
-print(root or '-', 'yes' if dom in subs else 'no')")
+print(root or '-', 'yes' if dom in subs else 'no')")"
+ROOT="${FOUND% *}"; EXISTS="${FOUND#* }"
 [ "$ROOT" != "-" ] || die "$DOMAIN is not under a domain of this account."
 SUB="${DOMAIN%."$ROOT"}"
 

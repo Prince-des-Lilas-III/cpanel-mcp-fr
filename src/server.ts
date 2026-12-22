@@ -1,12 +1,13 @@
 // Builds the MCP server: runs detection, then registers the available tools.
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { registerPermissions } from "./permissions.js";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { CpanelError } from "./cpanel.js";
 import { detect } from "./detection.js";
-import { Context } from "./tools.js";
+import { Context, ToolDef } from "./tools.js";
 
-export const VERSION = "0.21.0";
+export const VERSION = "0.22.0";
 const MAX_OUTPUT = 60_000;
 
 // ---------------------------------------------------------------- pagination of long results
@@ -111,8 +112,9 @@ export async function buildServer(ctx: Context, pre?: Detected) {
     }
   );
 
-  for (const t of tools) {
-    server.registerTool(
+  const registered = new Map<string, RegisteredTool>();
+  const add = (t: ToolDef): RegisteredTool => {
+    const handle = server.registerTool(
       t.name,
       {
         title: t.title,
@@ -129,6 +131,15 @@ export async function buildServer(ctx: Context, pre?: Detected) {
         }
       }
     );
+    registered.set(t.name, handle);
+    return handle;
+  };
+  for (const t of tools) add(t);
+  // Only useful when a profile hides tools. They need a confirmation window, hence a session:
+  // not in remote (stateless) mode yet.
+  if (!ctx.remoteMode && (ctx.cfg.toolsets ?? ctx.settings?.toolsets)) {
+    registerPermissions(server, ctx, { add, registered });
+    ctx.detection.available.push(...(ctx.settings?.permissionRequests !== false ? ["permissions_request"] : []), "permissions_list", "permissions_revoke");
   }
   return { server, detection, tools };
 }

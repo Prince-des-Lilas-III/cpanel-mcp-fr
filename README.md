@@ -403,8 +403,13 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   └── monitoring_errors_get ........ domains, max_lines: recent errors per site: count by type, most frequent messages, 24 h trend
 ├── history                       (written by v2 actions, without secrets)
 │   └── history_changes_list ......... [v2] since, tool: actions done by the MCP server: date, tool, target, result, who confirmed; never passwords or tokens
-└── output
-    └── output_page_get .............. cursor: next page of a result too long for one answer (60,000 characters per page); pages kept 10 minutes in memory, for the client that asked, never on disk
+├── output
+│   └── output_page_get .............. cursor: next page of a result too long for one answer (60,000 characters per page); pages kept 10 minutes in memory, for the client that asked, never on disk
+└── permissions                   (the AI asks, only the user accepts (confirmation window of the client); offered only when a profile hides tools; off with "permission_requests": false)
+    ├── permissions_request .......... kind, toolsets, reason, duration_minutes: asks the user, in a confirmation window of their client, for branches hidden by the profile: duration chosen by the user (default: this session) or 'always' if they tick it (saved in the settings file); the AI's reason is shown as unverified; not offered without a profile, when turned off, or in remote mode
+    ├── permissions_list ............. permissions granted: branches, until when, permanent or not, reason given
+    ├── permissions_revoke ........... toolsets: removes permissions (session and permanent) without confirmation, since access shrinks; 'all' removes everything
+    └── permissions_request (write) ... [v2] same request to unlock write tools, once v2 exists; each sensitive action keeps its own confirmation
 ```
 
 | Tool | cPanel API / protocol |
@@ -750,6 +755,15 @@ The list of tools is sent to the AI at the start of every conversation. With eve
 | `database` | mysql | 10 | 1,200 tokens |
 
 Profiles combine (`CPANEL_TOOLSETS=mail,ops`) and a single branch can be named (`CPANEL_TOOLSETS=dns,files`). `capabilities_get`, `account_overview_get`, `api_search`, `output_page_get` and the `account` branch are always available; `capabilities_get` lists the tools left out by the profile. Different assistants can get different profiles: e.g. `mail` for the everyday assistant, everything for a maintenance session.
+
+### Permission requests
+
+When a profile hides tools, the AI can ask for more with `permissions_request`. Your client shows you a confirmation window with the branches asked for and the AI's reason (shown as unverified). You choose how long: until the end of the session (default), 15 minutes to 24 hours, or **always** if you tick the box, which saves the branch in the settings file (`"granted": { "toolsets": [...] }`). A refusal unlocks nothing; after 3 refusals in 10 minutes, the AI can no longer ask for 10 minutes. `permissions_list` shows what is granted and `permissions_revoke` removes it, without confirmation since access shrinks.
+
+- Only the user can accept: there is no parameter the AI could fill in to approve. A client that cannot show confirmation windows gets a refusal.
+- Turn requests off with `"permission_requests": false` in the settings file: `permissions_request` disappears, `permissions_list` and `permissions_revoke` stay.
+- Not offered without a profile (nothing to unlock), nor in remote mode for now.
+- Write tools (v2) will use the same request; each sensitive action will still keep its own confirmation.
 
 ## Environment variables
 

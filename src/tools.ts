@@ -26,6 +26,10 @@ export interface Context {
   /** Test hooks: HTTP requests, TLS probe and DNS resolution */
   /** Detection result, for account_overview_get */
   detection?: { available: string[]; unavailable: { tool: string; reason: string }[] };
+  /** Remote (HTTP) mode: no session, so no confirmation request can be shown */
+  remoteMode?: boolean;
+  /** Authorisations granted during this session (permissions_request) */
+  grants?: { id: string; kind: "toolsets"; branches: string[]; until: number | null; permanent: boolean; granted_at: string; reason: string }[];
   /** Calendars and contacts (CalDAV / CardDAV), read-only */
   dav?: DavService;
   http?: RawFetch;

@@ -401,8 +401,13 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   └── monitoring_errors_get ........ domains, max_lines : Erreurs récentes par site : nombre par type (PHP fatal, avertissements, fichiers manquants, accès refusé, ModSecurity, limites…), messages les plus fréquents, évolution sur 24 h
 ├── history                       (rempli par les actions v2, sans aucun secret)
 │   └── history_changes_list ......... [v2] since, tool : Actions réalisées : date, outil, cible, résultat, qui a confirmé ; mots de passe et jetons jamais enregistrés
-└── output
-    └── output_page_get .............. cursor : Page suivante d'un résultat trop long (60 000 caractères par page) ; pages gardées 10 minutes en mémoire, pour le client qui a demandé, jamais sur disque
+├── output
+│   └── output_page_get .............. cursor : Page suivante d'un résultat trop long (60 000 caractères par page) ; pages gardées 10 minutes en mémoire, pour le client qui a demandé, jamais sur disque
+└── permissions                   (l'IA demande, seul l'utilisateur accepte (fenêtre de confirmation du client) ; proposé seulement quand un profil masque des outils ; désactivable avec "permission_requests": false)
+    ├── permissions_request .......... kind, toolsets, reason, duration_minutes : Demande l'accès à des branches masquées par le profil ; l'utilisateur choisit la durée (par défaut : la session) ou coche « toujours » (enregistré dans le fichier de paramétrage). Raison de l'IA affichée comme non vérifiée ; refus si le client ne sait pas afficher la confirmation ; après 3 refus en 10 minutes, plus de demande pendant 10 minutes
+    ├── permissions_list ............. Autorisations accordées : branches, jusqu'à quand, permanentes ou non, raison donnée
+    ├── permissions_revoke ........... toolsets : Retire des autorisations (session et permanentes), sans confirmation puisque l'accès diminue ; « all » retire tout
+    └── permissions_request (write) ... [v2] Même demande pour débloquer les outils d'écriture (v2) : branchée quand la v2 existera ; chaque action sensible gardera sa propre confirmation
 ```
 
 | Outil | API cPanel / protocole |
@@ -748,6 +753,15 @@ La liste des outils est envoyée à l'IA au début de chaque conversation. Avec 
 | `database` | mysql | 10 | 1 200 tokens |
 
 On peut combiner (`CPANEL_TOOLSETS=mail,ops`) et nommer une branche seule (`CPANEL_TOOLSETS=dns,files`). `capabilities_get`, `account_overview_get`, `api_search`, `output_page_get` et la branche `account` restent toujours disponibles ; `capabilities_get` indique les outils écartés par le profil. Une IA différente peut recevoir un profil différent : par exemple `mail` pour l'assistant du quotidien, tout pour une session de maintenance.
+
+### Demandes d'autorisation
+
+Quand un profil masque des outils, l'IA peut en demander d'autres avec `permissions_request`. Votre client affiche une fenêtre de confirmation avec les branches demandées et la raison donnée par l'IA (indiquée comme non vérifiée). Vous choisissez la durée : jusqu'à la fin de la session (par défaut), de 15 minutes à 24 heures, ou **toujours** si vous cochez la case, ce qui enregistre la branche dans le fichier de paramétrage (`"granted": { "toolsets": [...] }`). Un refus ne débloque rien ; après 3 refus en 10 minutes, l'IA ne peut plus rien demander pendant 10 minutes. `permissions_list` montre ce qui est accordé et `permissions_revoke` le retire, sans confirmation puisque l'accès diminue.
+
+- Seul l'utilisateur peut accepter : aucun paramètre que l'IA pourrait remplir ne vaut accord. Un client qui ne sait pas afficher de fenêtre de confirmation reçoit un refus.
+- Désactiver les demandes avec `"permission_requests": false` dans le fichier de paramétrage : `permissions_request` disparaît, `permissions_list` et `permissions_revoke` restent.
+- Pas proposé sans profil (rien à débloquer), ni en mode distant pour l'instant.
+- Les outils d'écriture (v2) utiliseront la même demande ; chaque action sensible gardera en plus sa propre confirmation.
 
 ## Variables d'environnement
 

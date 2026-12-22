@@ -38,7 +38,7 @@ export async function runRemote() {
   cfg.fileDenyPatterns.push(...settings.files.deny.map((p) => p.toLowerCase()), ...selfDenyPatterns(settings));
 
   const client = new CpanelClient(cfg);
-  const ctx: Context = { client, cfg, settings, mail: new MailService(settings, client, cfg.host), dav: new DavService(settings, cfg.host) };
+  const ctx: Context = { client, cfg, settings, mail: new MailService(settings, client, cfg.host), dav: new DavService(settings, cfg.host), remoteMode: true };
 
   // Detection once at start (after the settings are checked), refreshed every 6 hours.
   let detected: Detected | undefined;

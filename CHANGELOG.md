@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.22.0 — 2026-12-22
+
+### Added
+- Permission requests: `permissions_request`, `permissions_list`, `permissions_revoke`. When a profile hides tools, the AI can ask for more branches; only the user can accept, in their client's confirmation window (MCP elicitation). Duration chosen by the user: end of session (default), 15 min to 24 h, or "always" if ticked (saved in the settings file under `granted.toolsets`, mode 600). Requests stop for 10 minutes after 3 refusals. Turned off with `"permission_requests": false`. Not offered without a profile or in remote mode.
+
 ## 0.21.0 — 2026-12-22
 
 ### Added

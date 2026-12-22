@@ -15,7 +15,7 @@ export interface Detection {
 
 export async function detect(ctx: Context): Promise<{ detection: Detection; tools: ToolDef[] }> {
   const wanted = ctx.cfg.toolsets ?? ctx.settings?.toolsets;
-  const sets = wanted ? expandToolsets(wanted, new Set(TOOLS.map((t) => branchOf(t.name)))) : undefined;
+  const sets = wanted ? expandToolsets([...wanted, ...(ctx.settings?.granted?.toolsets ?? [])], new Set(TOOLS.map((t) => branchOf(t.name)))) : undefined;
   if (sets?.unknown.length) ctx.settings?.warnings.push(`Unknown toolset(s) ignored: ${sets.unknown.join(", ")}`);
   const off = (t: ToolDef) => ctx.cfg.disabledTools.has(t.name) || !toolsetAllows(t.name, sets?.branches);
   const configured = TOOLS.filter((t) => !off(t));
@@ -67,19 +67,7 @@ export async function detect(ctx: Context): Promise<{ detection: Detection; tool
   } catch { /* optional */ }
 
   // 2. Probe every tool (in parallel, each failure isolated)
-  const results = await Promise.all(
-    configured.map(async (t) => {
-      try {
-        await t.probe(ctx);
-        return { tool: t, status: "available" as Status };
-      } catch (e) {
-        const err = e as CpanelError;
-        // "api" errors (bad parameter, empty zone…) do not prove the feature is missing: keep the tool.
-        const status: Status = err.kind === "unavailable" || err.kind === "auth" ? "unavailable" : "available";
-        return { tool: t, status, reason: err.message };
-      }
-    })
-  );
+  const results = await probeTools(ctx, configured);
 
   return {
     detection: {
@@ -90,4 +78,21 @@ export async function detect(ctx: Context): Promise<{ detection: Detection; tool
     },
     tools: results.filter((r) => r.status === "available").map((r) => r.tool),
   };
+}
+
+/** Probes tools (in parallel, each failure isolated). Used at startup and when a permission adds tools. */
+export async function probeTools(ctx: Context, tools: ToolDef[]) {
+  return Promise.all(
+    tools.map(async (t) => {
+      try {
+        await t.probe(ctx);
+        return { tool: t, status: "available" as Status, reason: undefined as string | undefined };
+      } catch (e) {
+        const err = e as CpanelError;
+        // "api" errors (bad parameter, empty zone…) do not prove the feature is missing: keep the tool.
+        const status: Status = err.kind === "unavailable" || err.kind === "auth" ? "unavailable" : "available";
+        return { tool: t, status, reason: err.message };
+      }
+    })
+  );
 }

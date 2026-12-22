@@ -1,5 +1,5 @@
 // Local settings file (secrets that must never go through the AI: mailbox passwords…).
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -27,6 +27,10 @@ export interface Settings {
   remote: RemoteSettings;
   /** Profiles or branches to expose (used when CPANEL_TOOLSETS is not set) */
   toolsets?: string[];
+  /** Authorisations the user made permanent (permissions_request with "always" ticked) */
+  granted: { toolsets: string[] };
+  /** permission_requests: false = the AI can never ask for more tools (permissions_request is not offered) */
+  permissionRequests: boolean;
   /** Long results cut into pages (output_page_get) */
   pagination: { enabled: boolean; ttlMinutes: number };
 }
@@ -89,6 +93,8 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     statePath: join(dirname(path), "state.json"),
     cpanel: {},
     pagination: { enabled: true, ttlMinutes: 10 },
+    granted: { toolsets: [] },
+    permissionRequests: true,
     remote: {
       allowedRedirects: ["claude"],
       accessTokenSeconds: 3600,
@@ -144,6 +150,9 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
 
   if (Array.isArray(raw?.toolsets)) s.toolsets = raw.toolsets.filter((x: unknown) => typeof x === "string");
 
+  if (typeof raw?.permission_requests === "boolean") s.permissionRequests = raw.permission_requests;
+  if (Array.isArray(raw?.granted?.toolsets)) s.granted.toolsets = raw.granted.toolsets.filter((x: unknown) => typeof x === "string");
+
   const pg = raw?.pagination ?? {};
   if (typeof pg.enabled === "boolean") s.pagination.enabled = pg.enabled;
   if (Number.isInteger(pg.ttl_minutes) && pg.ttl_minutes >= 1 && pg.ttl_minutes <= 60) s.pagination.ttlMinutes = pg.ttl_minutes;
@@ -174,4 +183,14 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   s.remote.listenHost = str(r.listen_host) ?? s.remote.listenHost;
   s.remote.statePath = str(r.state_file) ?? s.remote.statePath;
   return s;
+}
+
+/** Changes the settings file (created if missing), keeping every other setting; mode 600. */
+export function updateSettingsFile(path: string, mutate: (raw: any) => void) {
+  let raw: any = {};
+  if (existsSync(path)) raw = JSON.parse(readFileSync(path, "utf8"));
+  mutate(raw);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  writeFileSync(path, JSON.stringify(raw, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(path, 0o600);
 }

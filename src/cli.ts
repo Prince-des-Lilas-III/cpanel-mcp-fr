@@ -113,7 +113,9 @@ export async function remoteSetup() {
 
   say(`Settings file: ${path}`);
   const current = settings.remote.publicUrl;
-  let url = await ask(`Public address of this server${current ? ` [${current}]` : " (e.g. https://mcp.example.com)"}: `);
+  // --url=https://… (used by scripts/install-cpanel.sh) skips the question
+  const given = process.argv.find((a) => a.startsWith("--url="))?.slice(6);
+  let url = given ?? (await ask(`Public address of this server${current ? ` [${current}]` : " (e.g. https://mcp.example.com)"}: `));
   url = (url || current || "").replace(/\/+$/, "");
   if (!/^https:\/\/[^/]+$/.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(url)) {
     throw new Error("The address must look like https://mcp.example.com (https, no path).");

@@ -634,6 +634,20 @@ Par défaut, le serveur tourne sur votre ordinateur (mode local, `stdio`). En **
 
 **Le piège à connaître :** n'acceptez la page d'autorisation **que si vous venez de cliquer sur « Connecter » dans votre assistant**. Si quelqu'un vous envoie un lien vers cette page et que vous tapez votre mot de passe, c'est son compte d'IA qui obtient l'accès. La page le rappelle et affiche l'adresse où l'accès sera envoyé : vérifiez qu'elle correspond à votre assistant.
 
+### Installation rapide (un script)
+
+Dans le Terminal cPanel (hébergeurs avec « Setup Node.js App », comme o2switch) :
+
+```sh
+git clone https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr.git ~/cpanel-mcp-fr
+bash ~/cpanel-mcp-fr/scripts/install-cpanel.sh mcp.example.com
+```
+
+Le script affiche ce qu'il va faire et attend votre accord, puis : crée le sous-domaine (dossier `~/mcp.example.com`, ou `--dir`), demande un certificat à AutoSSL, crée l'application Node.js, installe et compile le code, crée un jeton d'API cPanel dédié (1 an) et l'enregistre dans le fichier de paramétrage (droits 600) sans jamais l'afficher, lance `remote-setup` où **vous** tapez le mot de passe du propriétaire, redémarre l'application et vérifie l'adresse. Il ne supprime rien et saute ce qui existe déjà : relancez-le pour mettre à jour.
+
+- Si l'hébergeur a désactivé AutoSSL, le script le dit : générez le certificat dans cPanel (Let's Encrypt SSL), puis relancez-le.
+- Le jeton créé a un accès complet au compte (cPanel ne permet pas de le limiter) ; le connecteur ne fait pourtant que lire, et ce jeton est protégé (voir Protection du connecteur lui-même).
+
 ### Installation sur o2switch, étape par étape
 
 1. **Créer un sous-domaine** pour le serveur, par exemple `mcp.example.com` (cPanel › Sous-domaines), avec son propre dossier, puis lui installer un certificat (Let's Encrypt).

@@ -3,6 +3,12 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.24.0 — 2026-12-22
+
+### Added
+- `scripts/install-cpanel.sh`: installs or updates remote mode on a cPanel account with "Setup Node.js App" (CloudLinux) in one command: subdomain, AutoSSL certificate, Node.js application, install and build, dedicated API token saved without being shown (and added to `connector_protection.token_names`), `remote-setup`, restart and check. Shows its plan and waits for a go-ahead; deletes nothing; skips what exists.
+- `remote-setup --url=https://…` skips the address question.
+
 ## 0.23.0 — 2026-12-22
 
 ### Added

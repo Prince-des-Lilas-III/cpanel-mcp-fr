@@ -636,6 +636,20 @@ By default the server runs on your computer (local mode, `stdio`). In **remote m
 
 **The one trap:** only approve the consent page **if you just clicked "Connect" in your assistant yourself**. If someone sends you a link to that page and you type your password, their AI account gets the access. The page says so and shows where the access will be sent: check that it matches your assistant.
 
+### Quick install (one script)
+
+In the cPanel Terminal (hosts with "Setup Node.js App", like o2switch):
+
+```sh
+git clone https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr.git ~/cpanel-mcp-fr
+bash ~/cpanel-mcp-fr/scripts/install-cpanel.sh mcp.example.com
+```
+
+The script shows what it will do and waits for your go-ahead, then: creates the subdomain (folder `~/mcp.example.com`, or `--dir`), asks AutoSSL for a certificate, creates the Node.js application, installs and builds the code, creates a dedicated cPanel API token (1 year) and saves it in the settings file (mode 600) without ever showing it, runs `remote-setup` where **you** type the owner password, restarts the application and checks the address. It deletes nothing and skips what already exists: run it again to update.
+
+- If the host turned AutoSSL off, the script says so: generate the certificate in cPanel (Let's Encrypt SSL), then run it again.
+- The token it creates has full access to the account (cPanel cannot limit it); the connector still only reads, and this token is protected (see Protection of the connector itself).
+
 ### Installing on o2switch, step by step
 
 1. **Create a subdomain** for the server, e.g. `mcp.example.com` (cPanel › Subdomains), with its own folder, then install a certificate for it (Let's Encrypt).

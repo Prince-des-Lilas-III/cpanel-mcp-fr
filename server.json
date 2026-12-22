@@ -3,7 +3,7 @@
   "name": "io.github.Prince-des-Lilas-III/cpanel-mcp-fr",
   "title": "cPanel (read-only)",
   "description": "Read-only, safety-first cPanel server: domains, SSL, MySQL, files, Git, email, DNS, logs. Only exposes what your host enables.",
-  "version": "0.20.1",
+  "version": "0.21.0",
   "repository": {
     "url": "https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "cpanel-mcp-fr",
-      "version": "0.20.1",
+      "version": "0.21.0",
       "transport": {
         "type": "stdio"
       },
@@ -44,6 +44,12 @@
         {
           "name": "CPANEL_MCP_CONFIG",
           "description": "Path of the local settings file (mailbox passwords, extra deny patterns)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "CPANEL_TOOLSETS",
+          "description": "Profiles or branches to expose (mail, web, ops, security, database, or branch names), comma-separated. Default: everything.",
           "isRequired": false,
           "isSecret": false
         }

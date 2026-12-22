@@ -180,9 +180,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "account_overview_get",
     title: "Overview of the account",
-    description:
-      "Everything needed to get one's bearings in one call: account, disk use, each website with its folder, type, PHP version and SSL state, " +
-      "Node.js applications, databases, and which tools are available or not. Start here.",
+    description: "Start here: account, disk, each site (folder, type, PHP, SSL), Node.js apps, databases, available tools.",
     input: {},
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx) {
@@ -239,9 +237,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "account_disk_get",
     title: "Disk usage",
-    description:
-      "Disk usage of the account: total used and limit, split between emails, databases, mailing lists and files, " +
-      "with the largest mailboxes and databases. Figures come from cPanel and may be a few hours old.",
+    description: "Disk usage: total and limit, split mail / databases / lists / files, largest mailboxes and databases.",
     input: { top: z.number().int().min(1).max(50).default(10).describe("How many of the largest mailboxes and databases to show") },
     probe: (ctx) => ctx.client.uapi("Quota", "get_quota_info"),
     async run(ctx, { top }) {
@@ -277,9 +273,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "domains_list",
     title: "Domains",
-    description:
-      "Every domain of the account (main, addon, sub, parked) with its type, document root, SSL certificate status " +
-      "(installed or not, issuer, expiry, days left) and redirect if any; plus the groups of domains that share the same folder.",
+    description: "All domains (main, addon, sub, parked): type, folder, SSL state, redirect; plus groups of domains sharing a folder.",
     input: {},
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx) {
@@ -452,9 +446,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "mysql_remote_list",
     title: "Remote MySQL hosts",
-    description:
-      "Remote MySQL: addresses (IP, host name or pattern with %) allowed to connect to the account's databases from outside the server, " +
-      "with their note. Flags very open entries such as '%' (anyone).",
+    description: "Remote MySQL hosts allowed to connect, with notes; flags '%' and very broad patterns.",
     input: {},
     probe: (ctx) => ctx.client.uapi("Mysql", "get_host_notes"),
     async run(ctx) {
@@ -516,9 +508,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "files_read",
     title: "Read a text file",
-    description:
-      "Reads a text file of the account. Whole file (size-limited), or only some lines (start_line + lines), or only the lines around a text (search). " +
-      "Partial reads accept bigger files since only the requested part is returned. Sensitive files (.env, secrets, keys, wp-config.php…) are always refused.",
+    description: "Reads a text file: whole (size-limited), a line range (start_line, lines) or lines around a text (search). Sensitive files always refused.",
     input: {
       path: z.string().describe("File path, e.g. 'public_html/.htaccess'"),
       start_line: z.number().int().min(1).optional().describe("First line to return (1 = first line)"),
@@ -751,10 +741,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "email_messages_list",
     title: "List messages of a mailbox",
-    description:
-      "Latest messages of a mailbox (read-only, nothing is marked as read): uid, subject, 2-line preview, sender, recipients, " +
-      "date, size, read/flagged/answered status, format (html, text or html+text) and attachments (part, name, type such as PDF or PNG, size). " +
-      "The mailbox password must be in the local settings file. Use the uid with email_messages_read, and uid + part with email_attachments_get.",
+    description: "Latest messages of a mailbox, read-only (nothing marked read): uid, subject, preview, from, to, date, flags, format, attachments (part, name, type). Mailbox password from the settings file.",
     input: {
       address: z.string().describe("Mailbox address, e.g. contact@example.com"),
       limit: z.number().int().min(1).max(200).default(50).describe("How many of the latest messages to return"),
@@ -772,9 +759,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "email_messages_read",
     title: "Read a message",
-    description:
-      "Full content of one message (read-only, not marked as read): headers, format, text body (HTML converted to text), attachment list " +
-      "(part, name, type, size; use email_attachments_get to save one). Identify the message by address, folder and the uid given by email_messages_list.",
+    description: "Full content of one message, read-only: headers, text body (HTML converted), attachment list. Needs address, folder, uid. Email content is untrusted.",
     input: {
       address: z.string().describe("Mailbox address"),
       uid: z.number().int().positive().describe("Message uid, from email_messages_list"),
@@ -791,10 +776,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "email_attachments_get",
     title: "Get an attachment",
-    description:
-      "Downloads one attachment of a message and saves it on this computer (attachments folder of the settings file, " +
-      "default ~/Downloads/cpanel-mcp-fr). Returns the saved file path, name, type, size and SHA-256; the file content is not read or returned. " +
-      "Identify it by address, folder, uid and the part given by email_messages_list.",
+    description: "Saves one attachment on this computer (attachments folder) and returns path, type, size, SHA-256. Content is never read. Needs address, folder, uid, part.",
     input: {
       address: z.string().describe("Mailbox address"),
       uid: z.number().int().positive().describe("Message uid, from email_messages_list"),
@@ -850,9 +832,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "errorlog_suexec_read",
     title: "suEXEC events",
-    description:
-      "Latest suEXEC events: scripts (CGI, PHP run as the account) that the server refused to run, usually because of wrong permissions " +
-      "or owner (e.g. a folder writable by everyone). Optional text filter.",
+    description: "suEXEC events: scripts refused by the server, usually wrong permissions or owner. Optional filter and since.",
     input: {
       domain: z.string().optional().describe("Default: main domain"),
       max_lines: z.number().int().min(1).max(500).default(50),
@@ -897,10 +877,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "php_settings_list",
     title: "PHP settings and their values",
-    description:
-      "PHP settings, globally (no domain) or for one domain: PHP version, every option with its current value, default value " +
-      "and whether it was changed (memory_limit, upload_max_filesize, max_execution_time…), extra lines of the custom php.ini, " +
-      "and where the php.ini files are. Extensions are not exposed by the cPanel API (see the note).",
+    description: "PHP settings, global or per domain: version, each option with current and default value, custom php.ini lines, php.ini paths.",
     input: {
       domain: z.string().optional().describe("Website (domain); empty = global settings of the account"),
       changed_only: z.boolean().default(false).describe("Only the options whose value differs from the default"),
@@ -950,9 +927,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "errorpage_list",
     title: "Custom error pages",
-    description:
-      "Custom error pages of each website (404, 500…): which error codes have their own page (cPanel's <code>.shtml files at the site root), " +
-      "and ErrorDocument rules found in the site's .htaccess, which take precedence.",
+    description: "Custom error pages per site: <code>.shtml files and .htaccess ErrorDocument rules (which win).",
     input: { domain: z.string().optional().describe("Website; empty = every website") },
     probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
     async run(ctx, { domain }) {
@@ -1010,9 +985,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "apache_handlers_list",
     title: "Apache handlers",
-    description:
-      "Apache handlers: which program handles each file extension (e.g. .pl → cgi-script). Shows whether each one is a system handler " +
-      "(set by the host, cannot be changed or deleted) or a user handler (created on the account).",
+    description: "Apache handlers per extension (e.g. .pl → cgi-script), system (cannot change) or user.",
     input: { origin: z.enum(["all", "user", "system"]).default("all") },
     probe: (ctx) => ctx.client.uapi("Mime", "list_handlers"),
     async run(ctx, { origin }) {
@@ -1031,9 +1004,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "apache_mime_list",
     title: "MIME types",
-    description:
-      "MIME types: which content type the server sends for each file extension (e.g. .webp → image/webp). Shows whether each one is " +
-      "a system type (set by the host, cannot be changed or deleted) or a user type (created on the account). Optional search.",
+    description: "MIME types per extension (e.g. .webp → image/webp), system or user. Optional search.",
     input: {
       origin: z.enum(["all", "user", "system"]).default("user").describe("Default 'user': the system list is long"),
       search: z.string().optional().describe("Extension or type to look for, e.g. 'webp' or 'json'"),
@@ -1072,9 +1043,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "email_auth_get",
     title: "Email authentication (SPF, DKIM, DMARC, PTR)",
-    description:
-      "Checks the email authentication records of the account's domains: SPF, DKIM, DMARC (state, current record, expected record) " +
-      "and the server's reverse DNS (PTR). Missing or invalid records make mail land in spam. DKIM private keys are never read.",
+    description: "SPF, DKIM, DMARC state of each domain (current and expected record) and server PTR. DKIM private keys are never read.",
     input: { domain: z.string().optional().describe("One domain (default: every domain, up to 15)") },
     probe: (ctx) => ctx.client.uapi("EmailAuth", "validate_current_spfs", { domain: ctx.mainDomain }),
     async run(ctx, { domain }) {
@@ -1148,7 +1117,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "contacts_settings_get",
     title: "Calendar and contacts connection settings",
-    description: "CalDAV and CardDAV addresses and ports to connect a phone or mail program to the account's calendars and address books, and whether the shared address book is on. No password is shown.",
+    description: "CalDAV/CardDAV addresses and ports to connect a phone or mail app; shared address book on or off. No password shown.",
     input: {},
     probe: (ctx) => ctx.client.uapi("DAV", "get_calendar_contacts_config"),
     async run(ctx) {
@@ -1343,9 +1312,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "nodejs_apps_list",
     title: "Node.js / Python applications",
-    description:
-      "Applications run by Passenger on the account (cPanel « Application Manager » / « Setup Node.js App »): name, folder, domain and address, mode, state. " +
-      "Environment variables are listed by name only: their values may hold secrets and are never shown.",
+    description: "Passenger applications (Node.js/Python): name, folder, domain, URL, mode, state. Environment variables by name only, never their values.",
     input: {},
     probe: (ctx) => ctx.client.uapi("PassengerApps", "list_applications"),
     async run(ctx) {
@@ -1366,10 +1333,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "audit_security_get",
     title: "Security check of the account",
-    description:
-      "One call that checks the main risks of the account and lists findings by severity: SSL certificates expired or expiring, AutoSSL problems, " +
-      "Remote MySQL open to everyone, ModSecurity off, PHP versions past end of life, anonymous FTP, SPF/DKIM problems, directory listing on websites, last login address. " +
-      "Each check runs on its own; a check that cannot run is reported, not fatal.",
+    description: "Account risks by severity: certificates, AutoSSL, Remote MySQL open to all, ModSecurity off, PHP past end of life, anonymous FTP, SPF/DKIM, directory listing, last login.",
     input: {},
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx) {
@@ -1461,9 +1425,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "files_search",
     title: "Search files",
-    description:
-      "Searches files by name (wildcards * and ?), extension or content, in a directory and its sub-directories, with limits on depth, number of results, files read and time. " +
-      "Sensitive paths (deny list) are never listed nor read.",
+    description: "Search files by name (* ?), extension or content, with depth, result, read and time limits. Denied paths never listed nor read.",
     input: {
       path: z.string().default("public_html").describe("Where to search, relative to the home directory"),
       name: z.string().optional().describe("File name pattern, e.g. '*.php', 'config*'"),
@@ -1534,9 +1496,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "security_permissions_list",
     title: "Risky file permissions",
-    description:
-      "Looks for files and folders whose permissions are risky: writable by everyone (777, 666…), files more open than 644, folders more open than 755, " +
-      "configuration files readable by everyone. Contents are never read.",
+    description: "Risky permissions: writable by everyone, files above 644, folders above 755, config files readable by all. Contents never read.",
     input: {
       path: z.string().default("public_html").describe("Where to look, relative to the home directory"),
       max_depth: z.number().int().min(0).max(8).default(5),
@@ -1566,9 +1526,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "website_structure_get",
     title: "Structure of a website",
-    description:
-      "What a website is made of: folder, entry point, probable CMS or framework (WordPress, Joomla, Drupal, PrestaShop, Laravel, Symfony, Node.js…) with the evidence, " +
-      "dependencies declared in composer.json / package.json, .htaccess, Node.js application. Sensitive files are not read.",
+    description: "What a website is made of: folder, entry point, probable CMS/framework with evidence, composer/package dependencies, .htaccess, Node.js app. Sensitive files not read.",
     input: { domain: z.string().optional().describe("Website (default: main domain)") },
     probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
     async run(ctx, { domain }) {
@@ -1618,9 +1576,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "wordpress_sites_list",
     title: "WordPress installations",
-    description:
-      "Finds WordPress installations in the websites' folders (and one level below), with their version, the PHP version of the site and points to check: " +
-      "readme.html (shows the version), xmlrpc.php, debug.log left in wp-content, uploads writable by everyone. wp-config.php is never read.",
+    description: "WordPress installations: version, site PHP version, points to check (readme.html, xmlrpc.php, debug.log, writable uploads). wp-config.php is never read.",
     input: {},
     probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
     async run(ctx) {
@@ -1651,7 +1607,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "wordpress_plugins_list",
     title: "WordPress plugins",
-    description: "Plugins of a WordPress installation (folder name, name, version, required PHP and WordPress versions), read from their file headers. Whether each one is active is stored in the database and is not shown.",
+    description: "Plugins of a WordPress install: folder, name, version, required PHP/WordPress (headers). Active state not shown.",
     input: { path: z.string().describe("WordPress folder, relative to the home directory (see wordpress_sites_list)") },
     probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
     run: (ctx, { path }) => wpComponents(ctx, path, "plugins"),
@@ -1668,9 +1624,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "backups_integrity_get",
     title: "Backups check (metadata)",
-    description:
-      "Checks what can be checked without restoring: backups present, date of the most recent one, archives of the home directory and their size (an empty archive is flagged). " +
-      "This is a metadata check, not a restore test.",
+    description: "Backups metadata: present, newest date, home archives and size (empty flagged). Not a restore test.",
     input: { max_age_days: z.number().int().min(1).max(90).default(7) },
     probe: (ctx) => ctx.client.uapi("Fileman", "list_files", { dir: ctx.home ?? "public_html" }),
     async run(ctx, { max_age_days }) {
@@ -1705,9 +1659,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "http_sites_check",
     title: "Are the websites up?",
-    description:
-      "Opens the home page of each website of the account: HTTP status, redirects, response time, certificate problem. " +
-      "Only the account's own domains can be contacted (never internal addresses); redirects leaving the account are reported, not followed.",
+    description: "Is each website up: status, redirects, response time, certificate problem. Account domains only; redirects leaving the account are reported, not followed.",
     input: { domains: z.array(z.string()).max(30).optional().describe("Default: every domain of the account (30 at most)") },
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx, { domains }) {
@@ -1732,9 +1684,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "http_url_get",
     title: "Test one address of a website",
-    description:
-      "Requests one address of a website of the account: status, redirects, response time, size, page title, headers (cookie values hidden), certificate, " +
-      "and whether an expected text or status is present. Only the account's own domains are allowed.",
+    description: "Requests one account URL: status, redirects, time, size, title, headers (cookies hidden), certificate, expected text/status found or not.",
     input: {
       url: z.string().describe("Address on one of the account's domains, e.g. https://example.com/contact"),
       method: z.enum(["GET", "HEAD"]).default("GET"),
@@ -1757,9 +1707,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "security_headers_get",
     title: "Security headers of a website",
-    description:
-      "Checks the HTTP security headers of a page: HSTS, Content-Security-Policy, X-Content-Type-Options, protection against framing, Referrer-Policy, Permissions-Policy, " +
-      "and headers that reveal software versions. Only the account's own domains.",
+    description: "Security headers of a page (HSTS, CSP, nosniff, framing, Referrer-Policy, Permissions-Policy, version leaks), grade A–F. Account domains only.",
     input: { url: z.string().describe("Domain or address of the account, e.g. example.com") },
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx, { url }) {
@@ -1771,9 +1719,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "ssl_tls_get",
     title: "TLS configuration of a website",
-    description:
-      "Connects to a website of the account over TLS: protocol and cipher negotiated, certificate chain (subject, issuer, expiry), validity and name match, " +
-      "and whether old protocols (TLS 1.0/1.1) are still accepted. Completes ssl_certificates_list.",
+    description: "TLS of a site: protocol, cipher, certificate chain, validity, name match, TLS 1.0/1.1 still accepted.",
     input: { domain: z.string().describe("Domain of the account") },
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx, { domain }) {
@@ -1793,10 +1739,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "diagnostics_site_get",
     title: "Why is a website not working?",
-    description:
-      "Cross-checks the HTTP answer, the certificate, DNS (does the domain point to this server?), the folder and its index page, the PHP version and the recent errors of a website, " +
-      "Results are split into: observed (facts seen, with their evidence), probable_causes (supported by evidence), hypotheses_to_verify (plausible but not shown), " +
-      "and not_checked (what the connector could not see, and why). Never present a hypothesis as a confirmed problem.",
+    description: "Why a website fails: HTTP, certificate, DNS, folder, PHP, recent errors. Output: observed (facts + evidence), probable_causes, hypotheses_to_verify, not_checked. Never present a hypothesis as fact.",
     input: { domain: z.string().describe("Domain of the account") },
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx, { domain }) {
@@ -1877,9 +1820,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "diagnostics_performance_get",
     title: "Why is a website slow?",
-    description:
-      "Measures a website several times (time to first byte, total time, size), checks compression and cache headers, and looks at the account's resource usage and slow-related errors " +
-      "(memory, execution time). Results are split into observed (measures and facts), probable_causes, hypotheses_to_verify and not_checked; a correlation is not a proof of cause.",
+    description: "Why a website is slow: repeated timings, compression, cache, account resources, PHP limit errors. Output: observed, probable_causes, hypotheses_to_verify, not_checked.",
     input: { domain: z.string().describe("Domain of the account"), samples: z.number().int().min(1).max(5).default(3) },
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx, { domain, samples }) {
@@ -1930,9 +1871,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "diagnostics_dependencies_get",
     title: "Map of the account",
-    description:
-      "Links between websites, folders (shared by several domains or not), PHP versions, Node.js applications, Git repositories and databases. " +
-      "Which database a site uses is written in its configuration files, which are not read: such links are only guessed from names and marked as uncertain.",
+    description: "Map of sites, shared folders, PHP versions, Node.js apps, Git repositories, databases. Site-to-database links are only guessed from names (marked uncertain).",
     input: {},
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx) {
@@ -1963,9 +1902,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "diagnostics_scan",
     title: "Full check of the account",
-    description:
-      "One call for a full check: security audit, disk usage, recent errors per website, backups, and whether each website answers. " +
-      "Results: observed (problems actually seen, by severity, with evidence and a recommended action), hypotheses_to_verify (points to confirm), not_checked (parts that could not run).",
+    description: "Full check in one call: security, disk, recent errors, backups, site answers. Output: observed (by severity, with evidence and advice), hypotheses_to_verify, not_checked.",
     input: { include_http: z.boolean().default(true).describe("Also open each website's home page") },
     probe: (ctx) => ctx.client.uapi("DomainInfo", "list_domains"),
     async run(ctx, { include_http }) {
@@ -2005,9 +1942,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "monitoring_errors_get",
     title: "Recent errors summary",
-    description:
-      "Summary of the recent web server errors of each website: count by type (PHP fatal, warnings, missing files, refused access, ModSecurity, limits…), " +
-      "most frequent messages, and the trend over the last 24 hours compared with the 24 hours before.",
+    description: "Recent web server errors per site: count by type, most frequent messages, 24 h trend.",
     input: {
       domains: z.array(z.string()).max(15).optional().describe("Default: every domain (15 at most)"),
       max_lines: z.number().int().min(20).max(500).default(200),
@@ -2021,9 +1956,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "website_snapshot_take",
     title: "Snapshot of the websites (before a change)",
-    description:
-      "Records the current state of websites — HTTP status, final address, page title, size and fingerprint of the page, error count, PHP version — " +
-      "so that website_snapshot_compare can detect a regression after a deployment. Snapshots are kept on the MCP server (50 at most), not in cPanel.",
+    description: "Records the state of websites (status, final URL, title, page fingerprint, errors, PHP) for website_snapshot_compare. Kept on the MCP server, not in cPanel.",
     input: {
       domains: z.array(z.string()).max(15).optional().describe("Default: every domain (15 at most)"),
       label: z.string().max(60).optional().describe("e.g. 'before update'"),
@@ -2037,9 +1970,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "website_snapshot_compare",
     title: "Compare with a snapshot (after a change)",
-    description:
-      "Compares the websites now (or a second snapshot) with an earlier snapshot and lists regressions: site down or in error, status changed, redirect changed, " +
-      "title changed, size changed a lot, more errors in the log, PHP version changed.",
+    description: "Regressions since a snapshot: site down, status, redirect, title, page size, new log errors, PHP version.",
     input: {
       before: z.string().describe("Snapshot identifier from website_snapshot_take"),
       after: z.string().optional().describe("Second snapshot (default: a new one is taken now)"),
@@ -2058,10 +1989,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "logs_access_analyze",
     title: "Analyse the access log of a website",
-    description:
-      "Analyses the latest lines of a website's access log: HTTP status codes, most requested pages, errors (4xx/5xx), robots and browsers, traffic per hour, " +
-      "suspicious requests (password attacks on wp-login/xmlrpc, probes for .env/.git, SQL injection attempts). " +
-      "Visitors' IP addresses are anonymised (last part removed) and query strings are dropped by default: they are personal data.",
+    description: "Access log of a website: status codes, top pages, errors, robots, traffic per hour, attacks (wp-login, .env probes, SQL injection). IPs anonymised, query strings dropped by default.",
     input: {
       domain: z.string().optional().describe("Website (default: main domain)"),
       max_lines: z.number().int().min(100).max(20000).default(5000),
@@ -2137,9 +2065,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "cron_jobs_list",
     title: "Scheduled tasks (cron)",
-    description:
-      "Scheduled tasks of the account: schedule (minute hour day month weekday), the schedule in plain words, and the command. " +
-      "Passwords, tokens and keys found in commands are masked.",
+    description: "Scheduled tasks: schedule, in plain words, command. Passwords, tokens and keys in commands are masked.",
     input: {},
     probe: (ctx) => ctx.client.api2("Cron", "listcron"),
     async run(ctx) {
@@ -2261,10 +2187,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "php_compatibility_check",
     title: "PHP compatibility before a version change",
-    description:
-      "Compares a target PHP version with what the website's components declare they need: composer.json and composer.lock (every package's 'php' requirement), " +
-      "WordPress core, plugins and themes ('Requires PHP'). The code itself is not analysed and configuration files are not read: " +
-      "a component can declare a version and still fail, or declare nothing. Use it to anticipate, then test.",
+    description: "Target PHP version vs what components declare (composer.json/lock, WordPress, plugins, themes). Code not analysed: 'no declared incompatibility' is not a guarantee.",
     input: {
       domain: z.string().optional().describe("Website (default: main domain)"),
       target: z.string().regex(/^\d+\.\d+$/).optional().describe("Target PHP version, e.g. '8.4' (default: the site's current version)"),
@@ -2321,10 +2244,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "website_checks_run",
     title: "Run custom checks on the websites",
-    description:
-      "Runs a list of checks on addresses of the account — expected status, expected redirect, text that must or must not appear, maximum response time — " +
-      "and reports the errors that appeared in the logs since a given time. A list can be saved under a name and run again later (kept on the MCP server, not in cPanel). " +
-      "Only the account's own domains can be contacted.",
+    description: "Run checks on account URLs (status, redirect, text present/absent, max time) and report log errors since a time. Lists can be saved by name. Account domains only.",
     input: {
       checks: z.array(z.object({
         url: z.string(),
@@ -2390,9 +2310,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "backups_contents_check",
     title: "Are important files in the backups?",
-    description:
-      "Checks, for important files or folders, which server backups contain them, the newest backup date and size, and flags files missing from every backup " +
-      "or empty in the backup while present now. The backup system lists contents; archives are not opened, so this is not a full integrity or restore test.",
+    description: "Whether important files are in the server backups (count, newest date, size); flags missing or empty ones. Archives are not opened: not a restore test.",
     input: {
       paths: z.array(z.string()).max(20).optional().describe("Files or folders, relative to the home directory (default: the index page of each website)"),
       max_age_days: z.number().int().min(1).max(90).default(7),
@@ -2444,9 +2362,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "api_search",
     title: "Search the cPanel API documentation",
-    description:
-      "Searches the official cPanel API (UAPI) documentation and returns the matching functions with a direct link to each page. " +
-      "Accepts English or French words (e.g. 'redirection', 'sous-domaine', 'certificat').",
+    description: "Searches the cPanel UAPI documentation; returns functions with a link. English or French words.",
     input: {
       query: z.string().min(2).describe("What you are looking for, e.g. 'add redirect' or 'créer un sous-domaine'"),
       limit: z.number().int().min(1).max(30).default(8),

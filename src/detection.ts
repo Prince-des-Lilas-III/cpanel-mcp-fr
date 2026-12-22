@@ -1,6 +1,7 @@
 // Startup detection: probe each tool and keep only those this account can use.
 import { CpanelError } from "./cpanel.js";
 import { Context, TOOLS, ToolDef } from "./tools.js";
+import { branchOf, expandToolsets, toolsetAllows } from "./toolsets.js";
 
 export type Status = "available" | "unavailable" | "disabled_by_config" | "unknown";
 
@@ -13,9 +14,15 @@ export interface Detection {
 }
 
 export async function detect(ctx: Context): Promise<{ detection: Detection; tools: ToolDef[] }> {
-  const configured = TOOLS.filter((t) => !ctx.cfg.disabledTools.has(t.name));
-  const disabled = TOOLS.filter((t) => ctx.cfg.disabledTools.has(t.name))
-    .map((t) => ({ name: t.name, status: "disabled_by_config" as Status }));
+  const wanted = ctx.cfg.toolsets ?? ctx.settings?.toolsets;
+  const sets = wanted ? expandToolsets(wanted, new Set(TOOLS.map((t) => branchOf(t.name)))) : undefined;
+  if (sets?.unknown.length) ctx.settings?.warnings.push(`Unknown toolset(s) ignored: ${sets.unknown.join(", ")}`);
+  const off = (t: ToolDef) => ctx.cfg.disabledTools.has(t.name) || !toolsetAllows(t.name, sets?.branches);
+  const configured = TOOLS.filter((t) => !off(t));
+  const disabled = TOOLS.filter(off).map((t) => ({
+    name: t.name, status: "disabled_by_config" as Status,
+    reason: ctx.cfg.disabledTools.has(t.name) ? "CPANEL_DISABLED_TOOLS" : `not in the toolsets (${wanted!.join(", ")})`,
+  }));
 
   if (ctx.cfg.skipDetection) {
     return {

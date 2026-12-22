@@ -428,3 +428,15 @@ test("audit_security_get: findings sorted by severity, failed checks reported", 
   assert.ok(a.not_checked.some((x) => x.area === "autossl"), "a check that fails is reported, not fatal");
   assert.ok(a.summary.high >= 2);
 });
+
+test("toolsets: only the chosen profiles and branches are exposed, core tools always", async () => {
+  const { client, call } = await connect(fakeFetch(ROUTES), { CPANEL_TOOLSETS: "database,ssl,nope" }, { settings: { warnings: [], mail: { accounts: [] }, files: { deny: [] }, statePath: "/tmp/x", pagination: { enabled: true, ttlMinutes: 10 } } });
+  const names = (await client.listTools()).tools.map((t) => t.name);
+  assert.ok(names.includes("mysql_databases_list") && names.includes("ssl_certificates_list"));
+  assert.ok(names.includes("capabilities_get") && names.includes("account_overview_get") && names.includes("account_info_get"));
+  assert.ok(!names.includes("files_list") && !names.includes("email_forwarders_list") && !names.includes("dns_zone_get"));
+  const cap = (await call("capabilities_get")).json;
+  const files = cap.tools.find((t) => t.name === "files_list");
+  assert.equal(files.status, "disabled_by_config");
+  assert.match(files.reason, /toolsets/);
+});

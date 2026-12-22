@@ -25,6 +25,8 @@ export interface Settings {
   cpanel: { host?: string; username?: string; api_token?: string };
   /** Remote (HTTP) mode */
   remote: RemoteSettings;
+  /** Profiles or branches to expose (used when CPANEL_TOOLSETS is not set) */
+  toolsets?: string[];
   /** Long results cut into pages (output_page_get) */
   pagination: { enabled: boolean; ttlMinutes: number };
 }
@@ -139,6 +141,8 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
 
   const c = raw?.cpanel ?? {};
   for (const k of ["host", "username", "api_token"] as const) if (typeof c[k] === "string" && c[k]) s.cpanel[k] = c[k];
+
+  if (Array.isArray(raw?.toolsets)) s.toolsets = raw.toolsets.filter((x: unknown) => typeof x === "string");
 
   const pg = raw?.pagination ?? {};
   if (typeof pg.enabled === "boolean") s.pagination.enabled = pg.enabled;

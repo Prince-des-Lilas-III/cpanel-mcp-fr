@@ -736,6 +736,21 @@ Events (approval given or refused, wrong password, token refused, IP refused) ar
 | Log: `registration refused: redirect URI not allowed (…)` | This assistant's redirect URI is not allowed. If it is yours: `remote-allow <address>`, then restart. |
 | The assistant says the issuer (`iss`) does not match | `public_url` differs from the server's real address (e.g. `www.` added or missing). |
 
+## Tool profiles (saving tokens)
+
+The list of tools is sent to the AI at the start of every conversation. With every tool, it weighs about 15,000 tokens. To expose only what is useful, pick one or more profiles, or single branches, with `CPANEL_TOOLSETS` (or `"toolsets": [...]` in the settings file):
+
+| Profile | Branches | Tools | Approximate size |
+|---|---|---|---|
+| *(none)* | everything | 106 | 15,000 tokens |
+| `mail` | email, calendars, contacts | 30 | 4,600 tokens |
+| `web` | domains, ssl, files, php, apache, errorpage, http, website, wordpress, nodejs, git | 44 | 6,400 tokens |
+| `ops` | diagnostics, monitoring, logs, errorlog, stats, backups, cron | 28 | 3,700 tokens |
+| `security` | security, audit, ssl, ftp, ssh | 23 | 2,800 tokens |
+| `database` | mysql | 10 | 1,200 tokens |
+
+Profiles combine (`CPANEL_TOOLSETS=mail,ops`) and a single branch can be named (`CPANEL_TOOLSETS=dns,files`). `capabilities_get`, `account_overview_get`, `api_search`, `output_page_get` and the `account` branch are always available; `capabilities_get` lists the tools left out by the profile. Different assistants can get different profiles: e.g. `mail` for the everyday assistant, everything for a maintenance session.
+
 ## Environment variables
 
 | Variable | Required | Default | Description |
@@ -749,6 +764,7 @@ Events (approval given or refused, wrong password, token refused, IP refused) ar
 | `CPANEL_FILE_DENY` | no | — | Extra comma-separated patterns never listed or read (case-insensitive substring of the path) |
 | `CPANEL_MAX_FILE_BYTES` | no | `200000` | Maximum size of a file read |
 | `CPANEL_DISABLED_TOOLS` | no | — | Comma-separated tool names to hide |
+| `CPANEL_TOOLSETS` | no | everything | Profiles or branches to expose, comma-separated (see Tool profiles) |
 | `CPANEL_SKIP_DETECTION` | no | — | `1` to expose every tool without probing |
 
 Built-in deny patterns: `.env`, `secret`, `.ssh`, `.gnupg`, `.my.cnf`, `.htpasswd`, `.cpanel`, `wp-config.php`, `id_rsa`, `.pem`, `.key`.

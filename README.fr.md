@@ -734,6 +734,21 @@ Les événements (autorisation donnée ou refusée, mot de passe faux, jeton ref
 | Journal : `registration refused: redirect URI not allowed (…)` | L'adresse de retour de cet assistant n'est pas autorisée. Si c'est bien le vôtre : `remote-allow <adresse>`, puis redémarrez. |
 | L'assistant dit que l'émetteur (`iss`) ne correspond pas | `public_url` ne correspond pas à l'adresse réelle du serveur (ex. `www.` en trop ou en moins). |
 
+## Profils d'outils (économiser les tokens)
+
+La liste des outils est envoyée à l'IA au début de chaque conversation. Avec tous les outils, elle pèse environ 15 000 tokens. Pour n'exposer que ce qui sert, choisissez un ou plusieurs profils, ou des branches précises, avec `CPANEL_TOOLSETS` (ou `"toolsets": [...]` dans le fichier de paramétrage) :
+
+| Profil | Branches | Outils | Taille approximative |
+|---|---|---|---|
+| *(aucun)* | tout | 106 | 15 000 tokens |
+| `mail` | email, calendars, contacts | 30 | 4 600 tokens |
+| `web` | domains, ssl, files, php, apache, errorpage, http, website, wordpress, nodejs, git | 44 | 6 400 tokens |
+| `ops` | diagnostics, monitoring, logs, errorlog, stats, backups, cron | 28 | 3 700 tokens |
+| `security` | security, audit, ssl, ftp, ssh | 23 | 2 800 tokens |
+| `database` | mysql | 10 | 1 200 tokens |
+
+On peut combiner (`CPANEL_TOOLSETS=mail,ops`) et nommer une branche seule (`CPANEL_TOOLSETS=dns,files`). `capabilities_get`, `account_overview_get`, `api_search`, `output_page_get` et la branche `account` restent toujours disponibles ; `capabilities_get` indique les outils écartés par le profil. Une IA différente peut recevoir un profil différent : par exemple `mail` pour l'assistant du quotidien, tout pour une session de maintenance.
+
 ## Variables d'environnement
 
 | Variable | Obligatoire | Défaut | Description |
@@ -747,6 +762,7 @@ Les événements (autorisation donnée ou refusée, mot de passe faux, jeton ref
 | `CPANEL_FILE_DENY` | non | — | Motifs supplémentaires, séparés par des virgules, jamais listés ni lus (sous-chaîne du chemin, sans tenir compte de la casse) |
 | `CPANEL_MAX_FILE_BYTES` | non | `200000` | Taille maximale d'un fichier lu |
 | `CPANEL_DISABLED_TOOLS` | non | — | Noms d'outils à masquer, séparés par des virgules |
+| `CPANEL_TOOLSETS` | non | tout | Profils ou branches à exposer, séparés par des virgules (voir Profils d'outils) |
 | `CPANEL_SKIP_DETECTION` | non | — | `1` pour exposer tous les outils sans test |
 
 Motifs bloqués d'office : `.env`, `secret`, `.ssh`, `.gnupg`, `.my.cnf`, `.htpasswd`, `.cpanel`, `wp-config.php`, `id_rsa`, `.pem`, `.key`.

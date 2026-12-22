@@ -6,7 +6,7 @@ import { CpanelError } from "./cpanel.js";
 import { detect } from "./detection.js";
 import { Context } from "./tools.js";
 
-export const VERSION = "0.20.1";
+export const VERSION = "0.21.0";
 const MAX_OUTPUT = 60_000;
 
 // ---------------------------------------------------------------- pagination of long results
@@ -118,7 +118,7 @@ export async function buildServer(ctx: Context, pre?: Detected) {
         title: t.title,
         description: t.description,
         inputSchema: t.input,
-        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+        annotations: { readOnlyHint: true },
       },
       async (args: any, extra: any) => {
         try {

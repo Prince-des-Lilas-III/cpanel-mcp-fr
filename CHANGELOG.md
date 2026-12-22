@@ -3,6 +3,14 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.21.0 — 2026-12-22
+
+### Added
+- Tool profiles: `CPANEL_TOOLSETS` (or `toolsets` in the settings file) exposes only some profiles (`mail`, `web`, `ops`, `security`, `database`) or branches. The tool list sent to the AI goes from about 15,000 tokens to 1,200–6,400 tokens for one profile.
+
+### Changed
+- Shorter tool descriptions (−30 %), safety notes kept; tool annotations reduced to `readOnlyHint`.
+
 ## 0.20.1 — 2026-12-22
 
 ### Security

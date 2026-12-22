@@ -7,6 +7,8 @@ export interface Config {
   token: string;
   timeoutMs: number;
   disabledTools: Set<string>;
+  /** Profiles or branches to expose (CPANEL_TOOLSETS); undefined = everything */
+  toolsets?: string[];
   fileDenyPatterns: string[];
   maxFileBytes: number;
   skipDetection: boolean;
@@ -43,6 +45,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     token: env.CPANEL_API_TOKEN!,
     timeoutMs: Number(env.CPANEL_TIMEOUT_MS ?? 15000),
     disabledTools: new Set(list(env.CPANEL_DISABLED_TOOLS)),
+    toolsets: env.CPANEL_TOOLSETS ? list(env.CPANEL_TOOLSETS) : undefined,
     fileDenyPatterns: [...DEFAULT_DENY, ...list(env.CPANEL_FILE_DENY)].map((p) => p.toLowerCase()),
     maxFileBytes: Number(env.CPANEL_MAX_FILE_BYTES ?? 200_000),
     skipDetection: env.CPANEL_SKIP_DETECTION === "1",

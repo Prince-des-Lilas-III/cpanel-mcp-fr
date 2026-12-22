@@ -3,6 +3,12 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.26.0 — 2026-12-22
+
+### Added
+- Management panel at `/admin` (remote mode, `"admin_panel": false` to turn it off). Nothing is visible without the owner password (shared attempt limits); signed 30-min session cookie (HttpOnly, Secure, SameSite=Strict), CSRF token in every form, no script. Settings (checked, saved with mode 600, restart), connections and fixed keys (revoke), terminal permissions, restart, and update from git: shows new commits and CHANGELOG lines, installs exactly that version (fast-forward only), builds, puts the previous version back if the build fails; refused if files were changed by hand.
+- The panel's session secret is masked in terminal output.
+
 ## 0.25.0 — 2026-12-22
 
 ### Added

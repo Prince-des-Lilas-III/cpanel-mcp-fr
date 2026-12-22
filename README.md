@@ -145,16 +145,16 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │       ├── ssh_commands_run ......... [v2] command, cwd, timeout_s: runs a command on the server; each command is shown as is and confirmed by the user before it runs
 │       └── ssh_commands_history ..... [v2] limit: local log of commands: date, command, confirmed or refused, exit code
 ├── terminal                      (commands on the server (remote mode, off by default). The user approves them on a page of the connector protected by the owner password: read commands without risk once, others for the command or a chosen duration, anything touching the connector every time; secrets masked. Sessions keeping their state: later (SSH))
-│   ├── sessions
-│   │   ├── terminal_sessions_open ... [v2] cwd, idle_timeout_min: opens a shell session on the server; closed automatically when idle. Confirmed by the user in their client
-│   │   ├── terminal_sessions_list ... [v2] open sessions: id, current folder, opened, last activity
-│   │   ├── terminal_sessions_send ... [v2] session_id, input, enter, wait_ms: sends input (a command or an answer to a program); each input is shown as is and confirmed by the user; no full-screen programs
-│   │   ├── terminal_sessions_read ... [v2] session_id, wait_ms: reads the output since the last read (truncated if very long)
-│   │   ├── terminal_sessions_interrupt ... [v2] session_id: interrupts the running command (Ctrl+C)
-│   │   └── terminal_sessions_close ... [v2] session_id: closes the session
 │   ├── terminal_command_run ......... [v2] command, cwd, reason, timeout_seconds, approval_id: runs a bash command in a folder of the account. If approval is needed, returns a link for the user; the AI then calls again with approval_id only, and the command shown on the page is the one run. Minimal environment, time limit, capped output, secrets masked. Done (0.25.0)
 │   ├── terminal_history_list ........ [v2] limit: log: approvals, refusals, commands run with exit code (never the output); current durations. Done (0.25.0)
-│   └── terminal_permissions_revoke ... [v2] removes every granted duration and the 'without risk' approval: everything asks again. No confirmation, since access shrinks. Done (0.25.0)
+│   ├── terminal_permissions_revoke ... [v2] removes every granted duration and the 'without risk' approval: everything asks again. No confirmation, since access shrinks. Done (0.25.0)
+│   └── sessions
+│       ├── terminal_sessions_open ... [v2] cwd, idle_timeout_min: opens a shell session on the server; closed automatically when idle. Confirmed by the user in their client
+│       ├── terminal_sessions_list ... [v2] open sessions: id, current folder, opened, last activity
+│       ├── terminal_sessions_send ... [v2] session_id, input, enter, wait_ms: sends input (a command or an answer to a program); each input is shown as is and confirmed by the user; no full-screen programs
+│       ├── terminal_sessions_read ... [v2] session_id, wait_ms: reads the output since the last read (truncated if very long)
+│       ├── terminal_sessions_interrupt ... [v2] session_id: interrupts the running command (Ctrl+C)
+│       └── terminal_sessions_close ... [v2] session_id: closes the session
 ├── cron                          (creating or changing a task is confirmed by the user)
 │   ├── jobs
 │   │   ├── cron_jobs_list ........... scheduled tasks: schedule, schedule in plain words, command; passwords, tokens and keys masked (cPanel API 2)
@@ -412,9 +412,16 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── permissions_list ............. permissions granted: branches, until when, permanent or not, reason given
 │   ├── permissions_revoke ........... toolsets: removes permissions (session and permanent) without confirmation, since access shrinks; 'all' removes everything
 │   └── permissions_request (write) ... [v2] same request to unlock write tools, once v2 exists; each sensitive action keeps its own confirmation
-└── connector                     (protects the connector when it runs on the cPanel account it manages: its folder is never readable; any change concerning it needs the user's approval, action by action)
-    ├── connector_protection_get ..... what belongs to the connector and is protected: folders (code, settings, connections, document root of its domain with the Passenger .htaccess), domain (public address), declared API tokens; always available
-    └── connector_change_confirm (garde-fou) ... [v2] applied by every write tool: an action touching a connector file, a parent folder (delete, move), its domain (SSL, DNS, redirect, document root, PHP, ModSecurity, deletion), a parent domain (DNS zone, deletion), its API token, its Node.js app or a cron job in its folder is refused unless the user allows it in the confirmation window, for this action only (no duration, no 'always', not covered by permissions_request); "ask": false = always refused
+├── connector                     (protects the connector when it runs on the cPanel account it manages: its folder is never readable; any change concerning it needs the user's approval, action by action)
+│   ├── connector_protection_get ..... what belongs to the connector and is protected: folders (code, settings, connections, document root of its domain with the Passenger .htaccess), domain (public address), declared API tokens; always available
+│   └── connector_change_confirm (garde-fou) ... [v2] applied by every write tool: an action touching a connector file, a parent folder (delete, move), its domain (SSL, DNS, redirect, document root, PHP, ModSecurity, deletion), a parent domain (DNS zone, deletion), its API token, its Node.js app or a cron job in its folder is refused unless the user allows it in the confirmation window, for this action only (no duration, no 'always', not covered by permissions_request); "ask": false = always refused
+└── admin                         (management panel (remote mode) at https://<server>/admin, for the owner, not the AI: nothing is visible without the owner password; signed 30-min session, anti-forgery token in every form, no script; off with "admin_panel": false)
+    ├── admin_session_login .......... [v2] login page: owner password; without a session, every page of the panel only shows this request. Done (0.26.0)
+    ├── admin_settings_update ........ [v2] settings: allowed assistants, IP addresses, token durations, tool profiles, pagination, terminal (on/off, time limit, output), connector protection. Values checked, file saved (mode 600), restart. Not changeable here: cPanel token, owner password. Done (0.26.0)
+    ├── admin_connections_revoke ..... [v2] connections: connected assistants and fixed keys (last use), revoke one or all; terminal permissions. Done (0.26.0)
+    ├── admin_update_check ........... [v2] checks the git repository for updates: new changes and lines added to the CHANGELOG, files changed by hand. Done (0.26.0)
+    ├── admin_update_apply ........... [v2] installs exactly the version shown (fast-forward only), installs dependencies, builds and restarts; if the build fails, puts the previous version back. Started by the owner, never by the AI. Done (0.26.0)
+    └── admin_connector_restart ...... [v2] restarts the connector (Passenger: tmp/restart.txt). Done (0.26.0)
 ```
 
 | Tool | cPanel API / protocol |
@@ -800,6 +807,16 @@ When a profile hides tools, the AI can ask for more with `permissions_request`. 
 - Turn requests off with `"permission_requests": false` in the settings file: `permissions_request` disappears, `permissions_list` and `permissions_revoke` stay.
 - Not offered without a profile (nothing to unlock), nor in remote mode for now.
 - Write tools (v2) will use the same request; each sensitive action will still keep its own confirmation.
+
+### Management panel
+
+In remote mode, the connector has a panel at `https://mcp.example.com/admin`. **Nothing is visible without the owner password**: without a session, every page only shows the password request (same attempt limits as the consent page). The session lasts 30 minutes (cookie `HttpOnly`, `Secure`, `SameSite=Strict`), every form carries an anti-forgery token, and the page has no script.
+
+- **Settings**: allowed assistants, IP addresses, token durations, tool profiles, pagination, terminal (on/off, time limit, output size), connector protection. Values are checked, the file is saved with mode 600, then the connector restarts. The cPanel token and the owner password are neither shown nor changeable here (`remote-setup` command).
+- **Connections**: connected assistants and fixed keys, with their last use; revoke one or all; terminal permissions.
+- **Update** (install made with `git clone`): "Check" shows the repository's new changes and the lines added to the CHANGELOG. "Install" puts in place **exactly the version shown** (fast-forward only), installs dependencies, builds and restarts; if the build fails, the previous version is put back. Refused if files of the connector were changed by hand.
+- **You** click: a connected AI cannot open this panel or start an update. Read the changes before installing.
+- Turn the panel off: `"admin_panel": false` in the settings file.
 
 ### Terminal (v2, off by default)
 

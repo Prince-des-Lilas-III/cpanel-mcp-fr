@@ -1,0 +1,503 @@
+// Management panel (remote mode): https://<server>/admin
+//
+// For the owner, not for the AI: protected by the owner password (same attempt limits as the consent page),
+// session in a signed cookie (HttpOnly, Secure, SameSite=Strict, 30 min), a CSRF token in every form, no script.
+// It changes the settings file (mode 600) and restarts the connector, lists and revokes connections, and updates
+// the connector from its git repository: it first shows the new commits and the CHANGELOG lines, then installs
+// exactly the version shown (fast-forward only), builds, and goes back to the previous version if the build fails.
+// Turn it off with "admin_panel": false.
+import { spawn } from "node:child_process";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import express, { type Express, type Request, type Response } from "express";
+import { REDIRECT_PRESETS, SPECIAL_REDIRECTS, updateSettingsFile } from "./settings.js";
+import { TOOLSET_PRESETS } from "./toolsets.js";
+
+export interface AdminOptions {
+  settingsPath: string;
+  /** Folder of the connections file: the panel keeps its secret and the update status there (mode 600) */
+  stateDir: string;
+  appRoot: string;
+  version: string;
+  secure: boolean;
+  checkOwner: (ip: string, password: string) => { ok: true } | { ok: false; wait?: number };
+  connections: () => { oauth: any[]; keys: any[]; manual_clients: any[] };
+  revokeConnection: (idPrefix: string) => boolean;
+  revokeKey: (name: string) => boolean;
+  terminal?: { load(): { safeApproved: boolean; grants: { clientId: string; until: number }[] }; revoke(): unknown };
+  clientName: (id: string) => string;
+  /** Restart the connector (default: Passenger tmp/restart.txt) */
+  restart?: () => void;
+}
+
+const COOKIE = "cpmcp_admin";
+const SESSION_SECONDS = 30 * 60;
+
+const esc = (s: unknown) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+const STYLE = `body{font:15px/1.5 system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem;color:#222}
+h1{font-size:1.3rem}h2{font-size:1.1rem;margin-top:1.6rem}.box{border:1px solid #ccc;border-radius:8px;padding:1rem;margin:1rem 0;background:#fafafa}
+.warn{border-color:#d88;background:#fff4f4}.ok{border-color:#8c8;background:#f4fff4}.err{color:#b00;font-weight:600}
+nav form{display:inline}nav a,nav button{margin-right:.8rem}input[type=password],input[type=text],input[type=number],textarea{padding:.4rem;font-size:.95rem;box-sizing:border-box}
+input[type=password],textarea{width:100%}button{padding:.45rem 1rem;font-size:.95rem;cursor:pointer}code,pre{background:#eee;border-radius:3px}
+code{padding:0 .25rem}pre{padding:.6rem;white-space:pre-wrap;word-break:break-word;font-size:.85rem}table{border-collapse:collapse;width:100%}
+td,th{border-bottom:1px solid #ddd;padding:.3rem .4rem;text-align:left;font-size:.9rem;vertical-align:top}label{display:block;margin:.35rem 0}
+fieldset{border:1px solid #ccc;border-radius:8px;margin:1rem 0}`;
+
+function send(res: Response, status: number, html: string, extraHeaders: Record<string, string> = {}) {
+  res
+    .status(status)
+    .set({
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      ...extraHeaders,
+    })
+    .send(html);
+}
+
+// ---------------------------------------------------------------- update (git)
+
+interface UpdateCheck {
+  checked_at: string;
+  branch: string;
+  head: string;
+  target: string;
+  commits: string[];
+  changelog: string[];
+  dirty: string[];
+  error?: string;
+}
+interface UpdateJob {
+  state: "running" | "done" | "failed";
+  from: string;
+  to: string;
+  started: string;
+  finished?: string;
+  steps: { step: string; ok: boolean; output: string }[];
+}
+
+function run(cmd: string, args: string[], cwd: string, timeoutMs = 300_000): Promise<{ code: number | null; out: string }> {
+  return new Promise((resolve) => {
+    const bin = dirname(process.execPath);
+    const env = { HOME: process.env.HOME ?? "", PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}`, LANG: "C.UTF-8", GIT_TERMINAL_PROMPT: "0" };
+    const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    const add = (c: Buffer) => { out = (out + c.toString("utf8")).slice(-20_000); };
+    child.stdout.on("data", add);
+    child.stderr.on("data", add);
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    child.on("error", (e) => { clearTimeout(timer); resolve({ code: null, out: String(e.message) }); });
+    child.on("close", (code) => { clearTimeout(timer); resolve({ code, out }); });
+  });
+}
+
+const npmBin = () => {
+  const p = join(dirname(process.execPath), "npm");
+  return existsSync(p) ? p : "npm";
+};
+
+export class Updater {
+  readonly checkPath: string;
+  readonly jobPath: string;
+  constructor(readonly appRoot: string, stateDir: string, readonly restart: () => void) {
+    this.checkPath = join(stateDir, "update-check.json");
+    this.jobPath = join(stateDir, "update-job.json");
+  }
+  isGit() {
+    return existsSync(join(this.appRoot, ".git"));
+  }
+  private write(p: string, d: unknown) {
+    mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
+    writeFileSync(p, JSON.stringify(d, null, 1), { mode: 0o600 });
+  }
+  private read<T>(p: string): T | undefined {
+    try { return JSON.parse(readFileSync(p, "utf8")) as T; } catch { return undefined; }
+  }
+  lastCheck() { return this.read<UpdateCheck>(this.checkPath); }
+  job() { return this.read<UpdateJob>(this.jobPath); }
+
+  async check(): Promise<UpdateCheck> {
+    const g = (...a: string[]) => run("git", a, this.appRoot, 120_000);
+    const base: UpdateCheck = { checked_at: new Date().toISOString(), branch: "", head: "", target: "", commits: [], changelog: [], dirty: [] };
+    const fetch = await g("fetch", "--quiet", "origin");
+    if (fetch.code !== 0) { const r = { ...base, error: `git fetch failed: ${fetch.out.trim().slice(-500)}` }; this.write(this.checkPath, r); return r; }
+    base.branch = (await g("rev-parse", "--abbrev-ref", "HEAD")).out.trim();
+    base.head = (await g("rev-parse", "HEAD")).out.trim();
+    const up = await g("rev-parse", "@{u}");
+    if (up.code !== 0) { const r = { ...base, error: "This copy has no upstream branch (git clone of the official repository expected)." }; this.write(this.checkPath, r); return r; }
+    base.target = up.out.trim();
+    base.commits = (await g("log", "--format=%h %ad %s", "--date=short", "-n", "50", "HEAD..@{u}")).out.trim().split("\n").filter(Boolean);
+    base.changelog = (await g("diff", "HEAD..@{u}", "--", "CHANGELOG.md")).out
+      .split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1)).slice(0, 120);
+    base.dirty = (await g("status", "--porcelain", "--untracked-files=no")).out.trim().split("\n").filter(Boolean);
+    this.write(this.checkPath, base);
+    return base;
+  }
+
+  /** Installs the version shown by the last check, exactly. Returns an error message, or undefined once started. */
+  apply(target: string): string | undefined {
+    const c = this.lastCheck();
+    if (!c || c.error || !c.target) return "Check for updates first.";
+    if (target !== c.target) return "The version to install is not the one shown: check again.";
+    if (c.head === c.target) return "Already up to date.";
+    if (c.dirty.length) return "Files of the connector were changed by hand: update refused (see the list).";
+    if (this.job()?.state === "running") return "An update is already running.";
+    const job: UpdateJob = { state: "running", from: c.head, to: c.target, started: new Date().toISOString(), steps: [] };
+    this.write(this.jobPath, job);
+    void this.runJob(job);
+    return undefined;
+  }
+
+  private async runJob(job: UpdateJob) {
+    const step = async (name: string, cmd: string, args: string[]) => {
+      const r = await run(cmd, args, this.appRoot);
+      job.steps.push({ step: name, ok: r.code === 0, output: r.out.trim().slice(-3000) });
+      this.write(this.jobPath, job);
+      return r.code === 0;
+    };
+    const ok =
+      (await step("git: same commit as shown?", "git", ["merge-base", "--is-ancestor", "HEAD", job.to])) &&
+      (await step("git: install the version", "git", ["merge", "--ff-only", job.to])) &&
+      (await step("npm install", npmBin(), ["install", "--include=dev", "--no-audit", "--no-fund", "--loglevel=error"])) &&
+      (await step("build", npmBin(), ["run", "build", "--silent"]));
+    if (!ok) {
+      // Back to the previous version (code of the connector only), rebuilt.
+      if (job.steps.some((s) => s.step === "git: install the version" && s.ok)) {
+        await step("back to the previous version", "git", ["reset", "--hard", job.from]);
+        await step("npm install (previous version)", npmBin(), ["install", "--include=dev", "--no-audit", "--no-fund", "--loglevel=error"]);
+        await step("build (previous version)", npmBin(), ["run", "build", "--silent"]);
+      }
+      job.state = "failed";
+    } else {
+      job.state = "done";
+    }
+    job.finished = new Date().toISOString();
+    this.write(this.jobPath, job);
+    if (ok) {
+      // The check shown is now the installed version: installing it again is refused.
+      const c = this.lastCheck();
+      if (c && c.target === job.to) this.write(this.checkPath, { ...c, head: job.to, commits: [], changelog: [] });
+      this.restart();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- session
+
+class Sessions {
+  private secret: Buffer;
+  constructor(stateDir: string) {
+    const p = join(stateDir, "admin-secret");
+    try {
+      this.secret = Buffer.from(readFileSync(p, "utf8").trim(), "hex");
+      if (this.secret.length < 32) throw new Error("short");
+    } catch {
+      this.secret = randomBytes(32);
+      mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+      writeFileSync(p, this.secret.toString("hex"), { mode: 0o600 });
+    }
+  }
+  private sign(s: string) {
+    return createHmac("sha256", this.secret).update(s).digest("base64url");
+  }
+  issue(): string {
+    const exp = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
+    const nonce = randomBytes(16).toString("base64url");
+    return `${exp}.${nonce}.${this.sign(`${exp}.${nonce}`)}`;
+  }
+  /** nonce of a valid session, or undefined */
+  check(value?: string): string | undefined {
+    if (!value) return undefined;
+    const [exp, nonce, sig] = value.split(".");
+    if (!exp || !nonce || !sig) return undefined;
+    const want = Buffer.from(this.sign(`${exp}.${nonce}`));
+    const got = Buffer.from(sig);
+    if (want.length !== got.length || !timingSafeEqual(want, got)) return undefined;
+    if (Number(exp) < Date.now() / 1000) return undefined;
+    return nonce;
+  }
+  csrf(nonce: string) {
+    return this.sign(`csrf.${nonce}`).slice(0, 32);
+  }
+}
+
+function cookieOf(req: Request, name: string): string | undefined {
+  for (const part of String(req.headers.cookie ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------- settings form
+
+const PRESET_NAMES = [...Object.keys(REDIRECT_PRESETS), ...SPECIAL_REDIRECTS];
+const IP_RE = /^(\d{1,3}(\.\d{1,3}){3}(\/\d{1,2})?|[0-9a-f:]+(\/\d{1,3})?)$/i;
+const ADDR_RE = /^[a-z][a-z0-9+.-]*:\/\/\S+$/i;
+
+function readRaw(path: string): any {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return {}; }
+}
+
+function lines(v: unknown): string[] {
+  return String(v ?? "").split(/[\r\n,]+/).map((x) => x.trim()).filter(Boolean);
+}
+function list(v: unknown): string[] {
+  return Array.isArray(v) ? v.map(String) : v === undefined ? [] : [String(v)];
+}
+function int(v: unknown, lo: number, hi: number, label: string, errors: string[]): number {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < lo || n > hi) { errors.push(`${label} : nombre entier de ${lo} à ${hi}.`); return lo; }
+  return n;
+}
+
+/** Applies the form to the raw settings; returns errors (nothing written when there are some). */
+export function applySettingsForm(raw: any, body: any): string[] {
+  const errors: string[] = [];
+  const redirects = list(body.redirects).filter((x) => PRESET_NAMES.includes(x));
+  const extra = lines(body.redirects_extra);
+  for (const e of extra) if (!ADDR_RE.test(e)) errors.push(`Adresse de retour invalide : ${e}`);
+  if (!redirects.length && !extra.length) errors.push("Choisis au moins un assistant autorisé.");
+  const ips = lines(body.allowed_ips);
+  for (const ip of ips) if (!IP_RE.test(ip)) errors.push(`Adresse IP invalide : ${ip}`);
+  const access = int(body.access_minutes, 5, 1440, "Durée du jeton d'accès (minutes)", errors);
+  const refresh = int(body.refresh_days, 1, 365, "Durée de la connexion (jours)", errors);
+  const toolsets = list(body.toolsets).filter((x) => TOOLSET_PRESETS[x]);
+  const tTimeout = int(body.terminal_timeout, 5, 600, "Délai du terminal (secondes)", errors);
+  const tOut = int(body.terminal_output, 4, 512, "Sortie du terminal (Ko)", errors);
+  const pgTtl = int(body.pagination_ttl, 1, 60, "Conservation des pages (minutes)", errors);
+  if (errors.length) return errors;
+  raw.remote = raw.remote ?? {};
+  raw.remote.allowed_redirects = [...redirects, ...extra];
+  delete raw.remote.allowed_redirect_uris;
+  delete raw.remote.allow_loopback_redirects;
+  raw.remote.allowed_ips = ips;
+  raw.remote.access_token_seconds = access * 60;
+  raw.remote.refresh_token_seconds = refresh * 86400;
+  if (toolsets.length) raw.toolsets = toolsets;
+  else delete raw.toolsets;
+  raw.terminal = { ...(raw.terminal ?? {}), enabled: body.terminal_enabled === "on", timeout_seconds: tTimeout, max_output_kb: tOut };
+  raw.connector_protection = { ...(raw.connector_protection ?? {}), ask: body.connector_ask === "on" };
+  raw.pagination = { ...(raw.pagination ?? {}), enabled: body.pagination_enabled === "on", ttl_minutes: pgTtl };
+  return [];
+}
+
+// ---------------------------------------------------------------- pages
+
+export function mountAdmin(app: Express, o: AdminOptions) {
+  const sessions = new Sessions(o.stateDir);
+  const restart =
+    o.restart ??
+    (() => {
+      // Passenger restarts the application at the next request when tmp/restart.txt changes.
+      mkdirSync(join(o.appRoot, "tmp"), { recursive: true });
+      writeFileSync(join(o.appRoot, "tmp", "restart.txt"), new Date().toISOString());
+    });
+  const updater = new Updater(o.appRoot, o.stateDir, restart);
+  const form = express.urlencoded({ extended: false, limit: "16kb" });
+  const cookieFlags = `Path=/admin; HttpOnly; SameSite=Strict${o.secure ? "; Secure" : ""}`;
+
+  const layout = (title: string, body: string, csrf?: string, extraHead = "") =>
+    `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} — cpanel-mcp-fr</title>${extraHead}<style>${STYLE}</style></head><body>
+${csrf ? `<nav><a href="/admin">Tableau de bord</a><a href="/admin/settings">Réglages</a><a href="/admin/connections">Connexions</a><a href="/admin/update">Mise à jour</a>
+<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Se déconnecter</button></form></nav>` : ""}
+<h1>${esc(title)}</h1>${body}</body></html>`;
+
+  const loginPage = (error?: string) =>
+    layout("Panneau de gestion du connecteur", `<form method="post" action="/admin/login" autocomplete="off"><div class="box">
+<p>Réservé au propriétaire. Une IA ne doit jamais te demander ce mot de passe.</p>
+${error ? `<p class="err">${esc(error)}</p>` : ""}
+<label for="pw">Mot de passe du propriétaire</label><input id="pw" type="password" name="password" autocomplete="current-password" autofocus>
+<p><button type="submit">Entrer</button></p></div></form>`);
+
+  /** Valid session → its CSRF token (and a renewed cookie); otherwise answers with the login page. */
+  const guard = (req: Request, res: Response, post = false): string | undefined => {
+    const nonce = sessions.check(cookieOf(req, COOKIE));
+    if (!nonce) { send(res, post ? 403 : 200, loginPage(post ? "Session expirée : reconnecte-toi." : undefined)); return undefined; }
+    const csrf = sessions.csrf(nonce);
+    if (post) {
+      const got = Buffer.from(String(req.body?.csrf ?? ""));
+      const want = Buffer.from(csrf);
+      if (got.length !== want.length || !timingSafeEqual(got, want)) { send(res, 403, layout("Refusé", `<p class="err">Formulaire invalide ou trop ancien. Recharge la page.</p>`, csrf)); return undefined; }
+    }
+    return csrf;
+  };
+  const hidden = (csrf: string) => `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
+
+  app.post("/admin/login", form, (req, res) => {
+    const r = o.checkOwner(req.ip ?? "?", String(req.body?.password ?? ""));
+    if (!r.ok) {
+      send(res, r.wait ? 429 : 401, loginPage(r.wait ? `Trop d'essais. Réessaie dans ${Math.ceil(r.wait / 60)} minute(s).` : "Mot de passe incorrect."));
+      return;
+    }
+    res.setHeader("Set-Cookie", `${COOKIE}=${sessions.issue()}; Max-Age=${SESSION_SECONDS}; ${cookieFlags}`);
+    res.redirect(303, "/admin");
+  });
+
+  app.post("/admin/logout", form, (req, res) => {
+    if (!guard(req, res, true)) return;
+    res.setHeader("Set-Cookie", `${COOKIE}=; Max-Age=0; ${cookieFlags}`);
+    res.redirect(303, "/admin");
+  });
+
+  app.get("/admin", (req, res) => {
+    const csrf = guard(req, res);
+    if (!csrf) return;
+    const raw = readRaw(o.settingsPath);
+    const c = o.connections();
+    const t = o.terminal?.load();
+    const job = updater.job();
+    send(res, 200, layout("Panneau de gestion du connecteur", `
+<div class="box"><p>Version installée : <strong>${esc(o.version)}</strong> · Node.js ${esc(process.version)} · en marche depuis ${Math.round(process.uptime() / 60)} min</p>
+<p>Assistants autorisés : ${esc((raw.remote?.allowed_redirects ?? ["claude"]).join(", "))}</p>
+<p>Profil d'outils : ${esc(raw.toolsets?.join(", ") ?? "tous les outils")}</p>
+<p>Terminal : ${raw.terminal?.enabled ? "activé" : "désactivé"}${t ? ` · durées en cours : ${t.grants.filter((g) => g.until > Date.now()).length} · lecture sans risque : ${t.safeApproved ? "accordée" : "demandée la 1re fois"}` : ""}</p>
+<p>Connexions : ${c.oauth.length} assistant(s), ${c.keys.length} clé(s) fixe(s)</p>
+${job ? `<p>Dernière mise à jour : ${esc(job.state === "done" ? "réussie" : job.state === "failed" ? "échouée (version précédente remise)" : "en cours")} (${esc(job.started)})</p>` : ""}</div>
+<form method="post" action="/admin/restart">${hidden(csrf)}<button type="submit">Redémarrer le connecteur</button></form>`, csrf));
+  });
+
+  app.post("/admin/restart", form, (req, res) => {
+    const csrf = guard(req, res, true);
+    if (!csrf) return;
+    restart();
+    send(res, 200, layout("Redémarrage demandé", `<div class="box ok"><p>Le connecteur redémarre à la prochaine requête (quelques secondes).</p><p><a href="/admin">Retour</a></p></div>`, csrf));
+  });
+
+  // --- settings
+  const settingsPage = (csrf: string, raw: any, errors: string[] = [], saved = false) => {
+    const redirects: string[] = raw.remote?.allowed_redirects ?? ["claude"];
+    const extra = redirects.filter((r) => !PRESET_NAMES.includes(r));
+    const chk = (on: boolean) => (on ? " checked" : "");
+    const ts: string[] = raw.toolsets ?? [];
+    return layout("Réglages", `
+${saved ? `<div class="box ok"><p>Enregistré. Le connecteur redémarre pour appliquer les réglages.</p></div>` : ""}
+${errors.length ? `<div class="box warn">${errors.map((e) => `<p class="err">${esc(e)}</p>`).join("")}</div>` : ""}
+<form method="post" action="/admin/settings">${hidden(csrf)}
+<fieldset><legend>Assistants autorisés</legend>
+${PRESET_NAMES.map((p) => `<label><input type="checkbox" name="redirects" value="${p}"${chk(redirects.includes(p))}> ${p}${p === "all" ? " — tout assistant : seul ton mot de passe arrête un inconnu" : p === "loopback" ? " — programmes sur ton ordinateur" : ""}</label>`).join("")}
+<label>Autres adresses de retour (une par ligne)<textarea name="redirects_extra" rows="2">${esc(extra.join("\n"))}</textarea></label></fieldset>
+<fieldset><legend>Accès</legend>
+<label>Adresses IP autorisées pour les assistants (une par ligne, vide = toutes)<textarea name="allowed_ips" rows="2">${esc((raw.remote?.allowed_ips ?? []).join("\n"))}</textarea></label>
+<label>Durée du jeton d'accès (minutes) <input type="number" name="access_minutes" min="5" max="1440" value="${Math.round((raw.remote?.access_token_seconds ?? 3600) / 60)}"></label>
+<label>Durée d'une connexion sans utilisation (jours) <input type="number" name="refresh_days" min="1" max="365" value="${Math.round((raw.remote?.refresh_token_seconds ?? 30 * 86400) / 86400)}"></label></fieldset>
+<fieldset><legend>Outils proposés à l'IA</legend><p>Aucun profil coché = tous les outils.</p>
+${Object.keys(TOOLSET_PRESETS).map((p) => `<label><input type="checkbox" name="toolsets" value="${p}"${chk(ts.includes(p))}> ${p}</label>`).join("")}
+<label><input type="checkbox" name="pagination_enabled"${chk(raw.pagination?.enabled !== false)}> Couper les longs résultats en pages</label>
+<label>Conservation des pages (minutes) <input type="number" name="pagination_ttl" min="1" max="60" value="${raw.pagination?.ttl_minutes ?? 10}"></label></fieldset>
+<fieldset><legend>Terminal</legend>
+<label><input type="checkbox" name="terminal_enabled"${chk(raw.terminal?.enabled === true)}> Activer le terminal (chaque commande demande ton accord sur une page protégée par ton mot de passe)</label>
+<label>Délai maximal d'une commande (secondes) <input type="number" name="terminal_timeout" min="5" max="600" value="${raw.terminal?.timeout_seconds ?? 60}"></label>
+<label>Sortie maximale (Ko) <input type="number" name="terminal_output" min="4" max="512" value="${raw.terminal?.max_output_kb ?? 64}"></label></fieldset>
+<fieldset><legend>Protection du connecteur</legend>
+<label><input type="checkbox" name="connector_ask"${chk(raw.connector_protection?.ask !== false)}> Me demander pour une action qui touche le connecteur (décoché : toujours refusée)</label></fieldset>
+<p>Non modifiables ici : le jeton cPanel et le mot de passe du propriétaire (commande <code>remote-setup</code> dans le Terminal).</p>
+<p><button type="submit">Enregistrer et redémarrer</button></p></form>`, csrf);
+  };
+
+  app.get("/admin/settings", (req, res) => {
+    const csrf = guard(req, res);
+    if (!csrf) return;
+    send(res, 200, settingsPage(csrf, readRaw(o.settingsPath)));
+  });
+
+  app.post("/admin/settings", form, (req, res) => {
+    const csrf = guard(req, res, true);
+    if (!csrf) return;
+    const raw = readRaw(o.settingsPath);
+    const errors = applySettingsForm(raw, req.body ?? {});
+    if (errors.length) { send(res, 400, settingsPage(csrf, readRaw(o.settingsPath), errors)); return; }
+    updateSettingsFile(o.settingsPath, (r) => { Object.keys(r).forEach((k) => delete r[k]); Object.assign(r, raw); });
+    restart();
+    send(res, 200, settingsPage(csrf, raw, [], true));
+  });
+
+  // --- connections
+  app.get("/admin/connections", (req, res) => {
+    const csrf = guard(req, res);
+    if (!csrf) return;
+    const c = o.connections();
+    const t = o.terminal?.load();
+    const btn = (field: string, value: string, label = "Retirer") =>
+      `<form method="post" action="/admin/connections/revoke">${hidden(csrf)}<input type="hidden" name="${field}" value="${esc(value)}"><button type="submit">${label}</button></form>`;
+    send(res, 200, layout("Connexions", `
+<h2>Assistants connectés</h2>
+${c.oauth.length ? `<table><tr><th>Assistant</th><th>Retour</th><th>Autorisé le</th><th>Dernière utilisation</th><th></th></tr>
+${c.oauth.map((x) => `<tr><td>${esc(x.client)}</td><td>${esc(x.redirect)}</td><td>${esc(x.authorized_at)}</td><td>${esc(x.last_used_at ?? "—")}</td><td>${btn("connection", x.id)}</td></tr>`).join("")}</table>` : "<p>Aucun.</p>"}
+<h2>Clés fixes</h2>
+${c.keys.length ? `<table><tr><th>Nom</th><th>Créée le</th><th>Expire le</th><th>Dernière utilisation</th><th></th></tr>
+${c.keys.map((k) => `<tr><td>${esc(k.name)}</td><td>${esc(k.created_at)}</td><td>${esc(k.expires_at)}</td><td>${esc(k.last_used_at ?? "—")}</td><td>${btn("key", k.name)}</td></tr>`).join("")}</table>` : "<p>Aucune.</p>"}
+${t ? `<h2>Terminal</h2><p>Lecture sans risque : ${t.safeApproved ? "accordée" : "demandée la 1re fois"}.</p>
+${t.grants.filter((g) => g.until > Date.now()).map((g) => `<p>${esc(o.clientName(g.clientId))} : libre jusqu'à ${esc(new Date(g.until).toISOString())}</p>`).join("")}
+${btn("terminal", "all", "Retirer toutes les autorisations du terminal")}` : ""}
+<h2>Tout couper</h2>${btn("connection", "all", "Déconnecter tous les assistants")}`, csrf));
+  });
+
+  app.post("/admin/connections/revoke", form, (req, res) => {
+    const csrf = guard(req, res, true);
+    if (!csrf) return;
+    const b = req.body ?? {};
+    let msg = "Rien à retirer.";
+    if (b.terminal === "all" && o.terminal) { o.terminal.revoke(); msg = "Autorisations du terminal retirées."; }
+    else if (b.connection === "all") { const ids = o.connections().oauth.map((x) => x.id); ids.forEach((id) => o.revokeConnection(id)); msg = `${ids.length} assistant(s) déconnecté(s).`; }
+    else if (typeof b.connection === "string" && /^[A-Za-z0-9_-]{4,64}$/.test(b.connection)) msg = o.revokeConnection(b.connection) ? "Assistant déconnecté." : "Connexion introuvable.";
+    else if (typeof b.key === "string" && b.key.length <= 100) msg = o.revokeKey(b.key) ? "Clé retirée." : "Clé introuvable.";
+    send(res, 200, layout("Connexions", `<div class="box ok"><p>${esc(msg)}</p><p><a href="/admin/connections">Retour</a></p></div>`, csrf));
+  });
+
+  // --- update
+  const updatePage = (csrf: string, error?: string) => {
+    if (!updater.isGit()) {
+      return layout("Mise à jour", `<div class="box warn"><p>Ce connecteur n'a pas été installé avec <code>git clone</code> : mise à jour automatique impossible.</p></div>`, csrf);
+    }
+    const job = updater.job();
+    const c = updater.lastCheck();
+    const running = job?.state === "running";
+    const jobBox = job
+      ? `<div class="box ${job.state === "failed" ? "warn" : job.state === "done" ? "ok" : ""}"><p><strong>${job.state === "running" ? "Mise à jour en cours…" : job.state === "done" ? "Mise à jour installée : le connecteur redémarre." : "Échec : la version précédente a été remise."}</strong>
+${esc(job.from.slice(0, 7))} → ${esc(job.to.slice(0, 7))}, commencée ${esc(job.started)}</p>
+${job.steps.map((s) => `<p>${s.ok ? "✓" : "✗"} ${esc(s.step)}</p>${s.ok ? "" : `<pre>${esc(s.output)}</pre>`}`).join("")}</div>`
+      : "";
+    const checkBox = c
+      ? c.error
+        ? `<div class="box warn"><p class="err">${esc(c.error)}</p></div>`
+        : c.head === c.target
+          ? `<div class="box ok"><p>À jour (${esc(c.head.slice(0, 7))}, vérifié ${esc(c.checked_at)}).</p></div>`
+          : `<div class="box"><p><strong>${c.commits.length} changement(s) disponible(s)</strong> : ${esc(c.head.slice(0, 7))} → ${esc(c.target.slice(0, 7))} (branche ${esc(c.branch)}, vérifié ${esc(c.checked_at)})</p>
+<pre>${esc(c.commits.join("\n"))}</pre>${c.changelog.length ? `<p>Nouveautés (CHANGELOG) :</p><pre>${esc(c.changelog.join("\n"))}</pre>` : ""}
+${c.dirty.length ? `<p class="err">Fichiers modifiés à la main, mise à jour refusée :</p><pre>${esc(c.dirty.join("\n"))}</pre>` : `
+<div class="box warn"><p>Ce code vient du dépôt GitHub du projet. Lis les changements ci-dessus avant d'installer : le connecteur a accès à ton cPanel.</p></div>
+<form method="post" action="/admin/update/apply">${hidden(csrf)}<input type="hidden" name="target" value="${esc(c.target)}">
+<button type="submit"${running ? " disabled" : ""}>Installer cette version (${esc(c.target.slice(0, 7))})</button></form>`}</div>`
+      : "";
+    return layout("Mise à jour", `${error ? `<div class="box warn"><p class="err">${esc(error)}</p></div>` : ""}${jobBox}
+<form method="post" action="/admin/update/check">${hidden(csrf)}<button type="submit"${running ? " disabled" : ""}>Rechercher les mises à jour</button></form>${checkBox}`, csrf,
+      running ? `<meta http-equiv="refresh" content="3">` : "");
+  };
+
+  app.get("/admin/update", (req, res) => {
+    const csrf = guard(req, res);
+    if (!csrf) return;
+    send(res, 200, updatePage(csrf));
+  });
+  app.post("/admin/update/check", form, async (req, res) => {
+    const csrf = guard(req, res, true);
+    if (!csrf) return;
+    if (updater.isGit()) await updater.check();
+    send(res, 200, updatePage(csrf));
+  });
+  app.post("/admin/update/apply", form, (req, res) => {
+    const csrf = guard(req, res, true);
+    if (!csrf) return;
+    const err = updater.apply(String(req.body?.target ?? ""));
+    if (err) { send(res, 400, updatePage(csrf, err)); return; }
+    res.redirect(303, "/admin/update");
+  });
+}

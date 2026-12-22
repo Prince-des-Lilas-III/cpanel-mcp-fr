@@ -10,6 +10,7 @@
 //      tokens stored hashed, one-command revocation (`cpanel-mcp-fr remote-revoke`).
 //   6. Optional IP allow list for /mcp and /token (e.g. Anthropic's egress range).
 //   7. The server's own folder and settings are added to the file deny list.
+import { mountAdmin } from "./admin.js";
 import { GRANT_CHOICES, type Approval, type TerminalService } from "./terminal.js";
 import express, { NextFunction, Request, Response } from "express";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
@@ -264,6 +265,15 @@ export class RemoteState {
     } as ClientRecord;
     this.save();
     return { client_id, client_secret };
+  }
+
+  /** Revokes the OAuth connection whose id starts with this prefix (as shown by connections()). */
+  revokeConnection(prefix: string): boolean {
+    const ids = Object.keys(this.data.families).filter((id) => id.startsWith(prefix));
+    if (ids.length !== 1) return false;
+    this.revokeFamily(ids[0]);
+    this.save();
+    return true;
   }
 
   clientName(id: string): string {
@@ -650,9 +660,11 @@ export interface RemoteAppOptions {
   makeServer: () => Promise<{ connect: (t: any) => Promise<void>; close: () => Promise<void> }>;
   /** Terminal approvals (settings terminal.enabled) */
   terminal?: TerminalService;
+  /** Management panel at /admin (settings admin_panel) */
+  admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void };
 }
 
-export function createRemoteApp({ rs, state, makeServer, terminal }: RemoteAppOptions) {
+export function createRemoteApp({ rs, state, makeServer, terminal, admin }: RemoteAppOptions) {
   if (!rs.publicUrl) throw new Error("remote.public_url is missing. Run: cpanel-mcp-fr remote-setup");
   if (!rs.passwordHash) throw new Error("remote.owner_password_hash is missing. Run: cpanel-mcp-fr remote-setup");
   const base = new URL(rs.publicUrl);
@@ -734,6 +746,20 @@ export function createRemoteApp({ rs, state, makeServer, terminal }: RemoteAppOp
       if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: "Internal error" }, id: null });
     }
   });
+
+  if (admin) {
+    mountAdmin(app, {
+      ...admin,
+      stateDir: dirname(rs.statePath),
+      secure: base.protocol === "https:",
+      checkOwner: (ip, pw) => provider.checkOwner(ip, pw),
+      connections: () => state.connections(),
+      revokeConnection: (id) => state.revokeConnection(id),
+      revokeKey: (name) => state.revokeKey(name),
+      terminal,
+      clientName: (id) => state.clientName(id),
+    });
+  }
 
   // Terminal approvals: a page the user opens from the link given by the AI, protected by the owner password.
   if (terminal) {

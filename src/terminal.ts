@@ -148,6 +148,8 @@ export function secretsOf(ctx: Context): string[] {
   add(ctx.settings?.cpanel?.api_token);
   add(ctx.settings?.remote?.passwordHash);
   for (const a of ctx.settings?.mail?.accounts ?? []) add((a as any).password);
+  // Secret of the management panel's sessions
+  try { if (ctx.settings?.remote?.statePath) add(readFileSync(join(dirname(ctx.settings.remote.statePath), "admin-secret"), "utf8").trim()); } catch { /* none yet */ }
   return [...s].sort((a, b) => b.length - a.length);
 }
 

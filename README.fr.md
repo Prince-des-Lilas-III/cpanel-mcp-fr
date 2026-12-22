@@ -143,16 +143,16 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │       ├── ssh_commands_run ......... [v2] command, cwd, timeout_s : Exécute une commande sur le serveur. Chaque commande est montrée telle quelle et confirmée par l'utilisateur avant de partir ; sans client capable de demander cette confirmation, l'outil refuse. Clé privée lue localement, empreinte du serveur vérifiée, sortie tronquée.
 │       └── ssh_commands_history ..... [v2] limit : Journal local des commandes : date, commande, confirmée ou refusée, code de sortie
 ├── terminal                      (commandes sur le serveur (mode distant, désactivé par défaut). L'utilisateur les autorise sur une page du connecteur protégée par le mot de passe du propriétaire : commandes de lecture sans risque une seule fois, les autres pour la commande ou une durée choisie, tout ce qui touche le connecteur à chaque fois ; secrets masqués. Sessions qui gardent leur état : plus tard (SSH))
-│   ├── sessions
-│   │   ├── terminal_sessions_open ... [v2] cwd, idle_timeout_min : Ouvre une session shell sur le serveur ; fermée automatiquement après une période d'inactivité. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
-│   │   ├── terminal_sessions_list ... [v2] Sessions ouvertes : identifiant, dossier courant, ouverture, dernière activité
-│   │   ├── terminal_sessions_send ... [v2] session_id, input, enter, wait_ms : Envoie une saisie (commande ou réponse à un programme) ; chaque saisie est montrée telle quelle et confirmée par l'utilisateur avant d'être envoyée. Les programmes plein écran (nano, vim, top) ne sont pas pris en charge.
-│   │   ├── terminal_sessions_read ... [v2] session_id, wait_ms : Lit la sortie apparue depuis la dernière lecture (tronquée si très longue)
-│   │   ├── terminal_sessions_interrupt ... [v2] session_id : Interrompt la commande en cours (Ctrl+C)
-│   │   └── terminal_sessions_close ... [v2] session_id : Ferme la session
 │   ├── terminal_command_run ......... [v2] command, cwd, reason, timeout_seconds, approval_id : Lance une commande bash dans un dossier du compte. Si une autorisation est nécessaire, renvoie un lien à ouvrir par l'utilisateur ; l'IA relance ensuite avec approval_id seulement, et c'est la commande affichée sur la page qui est lancée. Environnement minimal, délai maximal, sortie limitée et secrets masqués. Fait (0.25.0)
 │   ├── terminal_history_list ........ [v2] limit : Journal : autorisations, refus, commandes lancées avec code de sortie (jamais la sortie) ; durées en cours. Fait (0.25.0)
-│   └── terminal_permissions_revoke ... [v2] Retire toutes les durées accordées et l'accord « sans risque » : tout redemande. Sans confirmation, puisque l'accès diminue. Fait (0.25.0)
+│   ├── terminal_permissions_revoke ... [v2] Retire toutes les durées accordées et l'accord « sans risque » : tout redemande. Sans confirmation, puisque l'accès diminue. Fait (0.25.0)
+│   └── sessions
+│       ├── terminal_sessions_open ... [v2] cwd, idle_timeout_min : Ouvre une session shell sur le serveur ; fermée automatiquement après une période d'inactivité. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
+│       ├── terminal_sessions_list ... [v2] Sessions ouvertes : identifiant, dossier courant, ouverture, dernière activité
+│       ├── terminal_sessions_send ... [v2] session_id, input, enter, wait_ms : Envoie une saisie (commande ou réponse à un programme) ; chaque saisie est montrée telle quelle et confirmée par l'utilisateur avant d'être envoyée. Les programmes plein écran (nano, vim, top) ne sont pas pris en charge.
+│       ├── terminal_sessions_read ... [v2] session_id, wait_ms : Lit la sortie apparue depuis la dernière lecture (tronquée si très longue)
+│       ├── terminal_sessions_interrupt ... [v2] session_id : Interrompt la commande en cours (Ctrl+C)
+│       └── terminal_sessions_close ... [v2] session_id : Ferme la session
 ├── cron                          (créer ou modifier une tâche est confirmé par l'utilisateur)
 │   ├── jobs
 │   │   ├── cron_jobs_list ........... Tâches planifiées : planning (minute heure jour mois jour-de-semaine), planning en clair, commande ; mots de passe, jetons et clés masqués dans les commandes (API2 de cPanel)
@@ -410,9 +410,16 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── permissions_list ............. Autorisations accordées : branches, jusqu'à quand, permanentes ou non, raison donnée
 │   ├── permissions_revoke ........... toolsets : Retire des autorisations (session et permanentes), sans confirmation puisque l'accès diminue ; « all » retire tout
 │   └── permissions_request (write) ... [v2] Même demande pour débloquer les outils d'écriture (v2) : branchée quand la v2 existera ; chaque action sensible gardera sa propre confirmation
-└── connector                     (protège le connecteur quand il est installé sur le compte cPanel qu'il gère : son dossier n'est jamais lisible ; toute modification qui le concerne demande l'accord de l'utilisateur, action par action)
-    ├── connector_protection_get ..... Ce qui appartient au connecteur et est protégé : dossiers (code, paramétrage, connexions, racine de son domaine avec le .htaccess de Passenger), domaine (adresse publique), jetons d'API déclarés. Toujours disponible
-    └── connector_change_confirm (garde-fou) ... [v2] Appliqué par tous les outils d'écriture : une action qui touche un fichier du connecteur, un dossier parent (suppression, déplacement), son domaine (SSL, DNS, redirection, racine, PHP, ModSecurity, suppression), un domaine parent (zone DNS, suppression), son jeton d'API, son application Node.js ou une tâche cron dans son dossier est refusée, sauf accord de l'utilisateur dans la fenêtre de confirmation, pour cette action seulement (ni durée, ni « toujours », permissions_request ne la couvre pas). "ask": false = toujours refusée. Code et tests prêts, branché sur les outils v2
+├── connector                     (protège le connecteur quand il est installé sur le compte cPanel qu'il gère : son dossier n'est jamais lisible ; toute modification qui le concerne demande l'accord de l'utilisateur, action par action)
+│   ├── connector_protection_get ..... Ce qui appartient au connecteur et est protégé : dossiers (code, paramétrage, connexions, racine de son domaine avec le .htaccess de Passenger), domaine (adresse publique), jetons d'API déclarés. Toujours disponible
+│   └── connector_change_confirm (garde-fou) ... [v2] Appliqué par tous les outils d'écriture : une action qui touche un fichier du connecteur, un dossier parent (suppression, déplacement), son domaine (SSL, DNS, redirection, racine, PHP, ModSecurity, suppression), un domaine parent (zone DNS, suppression), son jeton d'API, son application Node.js ou une tâche cron dans son dossier est refusée, sauf accord de l'utilisateur dans la fenêtre de confirmation, pour cette action seulement (ni durée, ni « toujours », permissions_request ne la couvre pas). "ask": false = toujours refusée. Code et tests prêts, branché sur les outils v2
+└── admin                         (panneau de gestion (mode distant) sur https://<serveur>/admin, pour le propriétaire, pas pour l'IA : rien n'est visible sans le mot de passe du propriétaire ; session signée de 30 min, jeton anti-falsification dans chaque formulaire, aucun script ; désactivable avec "admin_panel": false)
+    ├── admin_session_login .......... [v2] Page de connexion : mot de passe du propriétaire ; sans session, toutes les pages du panneau ne montrent que cette demande. Fait (0.26.0)
+    ├── admin_settings_update ........ [v2] Réglages : assistants autorisés, adresses IP, durées des jetons, profils d'outils, pagination, terminal (activation, délai, sortie), protection du connecteur. Valeurs vérifiées, fichier enregistré (droits 600), redémarrage. Non modifiables : jeton cPanel, mot de passe du propriétaire. Fait (0.26.0)
+    ├── admin_connections_revoke ..... [v2] Connexions : assistants connectés et clés fixes (dernière utilisation), retrait un par un ou tous ; autorisations du terminal. Fait (0.26.0)
+    ├── admin_update_check ........... [v2] Recherche les mises à jour sur le dépôt git : nouveaux changements et lignes ajoutées au CHANGELOG, fichiers modifiés à la main. Fait (0.26.0)
+    ├── admin_update_apply ........... [v2] Installe exactement la version affichée (avance rapide seulement), installe les dépendances, compile et redémarre ; si la compilation échoue, remet la version précédente. Lancé par le propriétaire, jamais par l'IA. Fait (0.26.0)
+    └── admin_connector_restart ...... [v2] Redémarre le connecteur (Passenger : tmp/restart.txt). Fait (0.26.0)
 ```
 
 | Outil | API cPanel / protocole |
@@ -798,6 +805,16 @@ Quand un profil masque des outils, l'IA peut en demander d'autres avec `permissi
 - Désactiver les demandes avec `"permission_requests": false` dans le fichier de paramétrage : `permissions_request` disparaît, `permissions_list` et `permissions_revoke` restent.
 - Pas proposé sans profil (rien à débloquer), ni en mode distant pour l'instant.
 - Les outils d'écriture (v2) utiliseront la même demande ; chaque action sensible gardera en plus sa propre confirmation.
+
+### Panneau de gestion
+
+En mode distant, le connecteur a un panneau à l'adresse `https://mcp.example.com/admin`. **Rien n'y est visible sans le mot de passe du propriétaire** : sans session, chaque page n'affiche que la demande de mot de passe (mêmes limites d'essais que la page d'autorisation). La session dure 30 minutes (cookie `HttpOnly`, `Secure`, `SameSite=Strict`), chaque formulaire porte un jeton anti-falsification, et la page ne contient aucun script.
+
+- **Réglages** : assistants autorisés, adresses IP, durées des jetons, profils d'outils, pagination, terminal (activation, délai, taille de sortie), protection du connecteur. Les valeurs sont vérifiées, le fichier est enregistré avec les droits 600, puis le connecteur redémarre. Le jeton cPanel et le mot de passe du propriétaire ne sont ni affichés ni modifiables ici (commande `remote-setup`).
+- **Connexions** : assistants connectés et clés fixes, avec leur dernière utilisation ; retrait un par un ou de tous ; autorisations du terminal.
+- **Mise à jour** (installation par `git clone`) : « Rechercher » affiche les nouveaux changements du dépôt et les lignes ajoutées au CHANGELOG. « Installer » met en place **exactement la version affichée** (avance rapide seulement), installe les dépendances, compile et redémarre ; si la compilation échoue, la version précédente est remise. Refusé si des fichiers du connecteur ont été modifiés à la main.
+- C'est **vous** qui cliquez : une IA connectée ne peut pas ouvrir ce panneau ni lancer une mise à jour. Lisez les changements avant d'installer.
+- Désactiver le panneau : `"admin_panel": false` dans le fichier de paramétrage.
 
 ### Terminal (v2, désactivé par défaut)
 

@@ -246,6 +246,8 @@ Done. Add the connector in your assistant with this address:
 
     https://$DOMAIN/mcp
 
+Management panel (settings, connections, updates; owner password): https://$DOMAIN/admin
+
 The authorisation page opens: accept it ONLY right after clicking "Connect" yourself, check that the return
 address is your assistant's, then type the owner password. To update later, run this script again.
 EOF

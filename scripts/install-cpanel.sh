@@ -168,6 +168,11 @@ fi
 ( set +u; source "$VENV/bin/activate"; cd "$APP_ROOT" && npm install --include=dev --no-audit --no-fund --loglevel=error && npm run build --silent ) \
   || die "Install or build failed (see above)."
 ok "dependencies installed, code built"
+# Apache (user nobody) must read the Passenger .htaccess written in the subdomain folder, or every request gets a 403.
+HTACCESS="$HOME/$DIR/.htaccess"
+if [ -f "$HTACCESS" ] && [ "$(stat -c %a "$HTACCESS")" != 644 ]; then
+  chmod 644 "$HTACCESS" && ok "rights of ~/$DIR/.htaccess set to 644"
+fi
 
 # ---------------------------------------------------------------- 4. API token
 say "4/6 cPanel API token"

@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.24.3 — 2026-12-22
+
+### Fixed
+- Installs made with 0.24.0–0.24.1 could leave the Passenger `.htaccess` of the subdomain with rights 600: Apache could not read it and answered 403 to every request. Running the script again sets it to 644.
+
 ## 0.24.2 — 2026-12-22
 
 ### Fixed

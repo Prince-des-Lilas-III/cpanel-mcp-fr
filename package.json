@@ -1,0 +1,60 @@
+{
+  "name": "cpanel-mcp-fr",
+  "version": "0.16.0",
+  "description": "Read-only, safety-first MCP server for cPanel (UAPI). Detects which features your host enables and only exposes those tools.",
+  "mcpName": "io.github.Prince-des-Lilas-III/cpanel-mcp-fr",
+  "type": "module",
+  "bin": {
+    "cpanel-mcp-fr": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "files": [
+    "dist",
+    "README.md",
+    "README.fr.md",
+    "LICENSE",
+    "config.example.json",
+    "app.cjs"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "npm run build && node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "cpanel",
+    "uapi",
+    "hosting",
+    "o2switch",
+    "claude"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr.git"
+  },
+  "homepage": "https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr#readme",
+  "bugs": {
+    "url": "https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr/issues"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "express": "^5.3.0",
+    "html-to-text": "^10.0.1",
+    "imapflow": "^2.15.1",
+    "mailparser": "^3.15.7",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/html-to-text": "^9.0.4",
+    "@types/mailparser": "^3.9.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

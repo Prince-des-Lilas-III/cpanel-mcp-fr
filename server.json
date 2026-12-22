@@ -1,0 +1,53 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Prince-des-Lilas-III/cpanel-mcp-fr",
+  "title": "cPanel (read-only)",
+  "description": "Read-only, safety-first cPanel server: domains, SSL, MySQL, files, Git, email, DNS, logs. Only exposes what your host enables.",
+  "version": "0.16.0",
+  "repository": {
+    "url": "https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "cpanel-mcp-fr",
+      "version": "0.16.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "CPANEL_HOST",
+          "description": "cPanel server host name, e.g. server.example.net",
+          "isRequired": true,
+          "isSecret": false
+        },
+        {
+          "name": "CPANEL_USERNAME",
+          "description": "cPanel account user name",
+          "isRequired": true,
+          "isSecret": false
+        },
+        {
+          "name": "CPANEL_API_TOKEN",
+          "description": "cPanel API token (Security › Manage API Tokens)",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "CPANEL_FILE_DENY",
+          "description": "Extra comma-separated path patterns never listed or read",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "CPANEL_MCP_CONFIG",
+          "description": "Path of the local settings file (mailbox passwords, extra deny patterns)",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

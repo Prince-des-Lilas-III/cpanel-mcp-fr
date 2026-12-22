@@ -1,0 +1,24 @@
+{
+  "mail": {
+    "attachments_dir": "~/Downloads/cpanel-mcp-fr",
+    "max_attachment_bytes": 26214400,
+    "accounts": [
+      {
+        "address": "contact@example.com",
+        "password": "MAILBOX_PASSWORD"
+      },
+      {
+        "address": "info@example.com",
+        "password": "MAILBOX_PASSWORD",
+        "imap_host": "mail.example.com",
+        "imap_port": 993
+      }
+    ]
+  },
+  "files": {
+    "deny": [
+      "private-folder",
+      "backup.sql"
+    ]
+  }
+}

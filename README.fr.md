@@ -1,0 +1,739 @@
+# cpanel-mcp-fr
+
+**Serveur [MCP](https://modelcontextprotocol.io) pour cPanel, en lecture seule et conçu pour la sécurité.** Il permet à un assistant IA (Claude, etc.) de consulter votre hébergement — domaines, certificats SSL, bases MySQL, fichiers, dépôts Git, comptes et messages e-mail, zone DNS, journaux d'erreurs — via l'API officielle de cPanel (UAPI) et IMAP, **sans jamais rien modifier**.
+
+🇬🇧 [Read in English](README.md)
+
+## Pourquoi un serveur MCP cPanel de plus ?
+
+- **Lecture seule.** La version 0.x n'a aucun outil qui crée, modifie ou supprime quoi que ce soit. Chaque outil est marqué `readOnlyHint`. Les boîtes mail sont ouvertes en lecture seule : lire un message ne le marque pas comme lu.
+- **Seulement ce que votre hébergeur permet.** Au démarrage, le serveur teste chaque fonction de cPanel sur *votre* compte et ne propose que les outils qui y fonctionnent. Les hébergeurs désactivent ou personnalisent souvent des fonctions (o2switch par exemple) : vous n'aurez jamais un outil voué à échouer. `capabilities_get` indique ce qui a été détecté et pourquoi.
+- **Les secrets restent hors de la conversation.** Le jeton d'API et les mots de passe des boîtes mail restent sur votre machine (variables d'environnement et fichier de paramétrage local). Les fichiers sensibles ne sont jamais listés ni lus (`.env`, tout ce qui contient `secret`, `.ssh`, clés, `wp-config.php`, `.htpasswd`…), les chemins ne peuvent pas sortir du dossier personnel, la lecture est limitée en taille, les clés privées SSL ne sont pas exposées et le contenu des pièces jointes n'est pas renvoyé.
+- **Votre jeton reste sur votre machine.** Le serveur tourne en local (stdio).
+
+## Outils
+
+Les outils sont nommés `branche_fonction` ou `branche_sousbranche_fonction`.
+
+```
+cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à activer explicitement) · [idée] = à vérifier
+├── capabilities
+│   └── capabilities_get ............. Outils détectés, outils indisponibles et pourquoi, fonctions cPanel activées, état du fichier de paramétrage
+├── account
+│   ├── account_info_get ............. Infos du compte, quota disque, utilisation des ressources
+│   └── account_disk_get ............. top : Occupation du disque : total et limite, répartition e-mails / bases / listes / fichiers, plus grosses boîtes et bases
+├── domains
+│   ├── domains_list ................. Tous les domaines (principal, supplémentaires, sous-domaines, alias) : type, racine, certificat SSL installé ou non (émetteur, expiration), redirection, et groupes de domaines qui partagent le même dossier
+│   ├── domains_get .................. domain : Paramètres d'un domaine : type, racine, certificat SSL, redirection, autres domaines qui partagent son dossier
+│   ├── domains_root_set ............. [v2] domain, document_root, confirm : Change la racine (dossier) d'un sous-domaine ou d'un domaine supplémentaire
+│   ├── subdomains
+│   │   ├── domains_subdomains_create ... [v2] name, parent_domain, document_root : Crée un sous-domaine ; la racine n'est jamais laissée à la valeur proposée par cPanel sans l'avoir indiquée
+│   │   └── domains_subdomains_delete ... [v2] subdomain, confirm : Supprime un sous-domaine (son dossier reste)
+│   ├── redirects
+│   │   ├── domains_redirects_list ... Redirections : domaine et chemin d'origine, destination, permanente (301) ou temporaire (302), avec ou sans www
+│   │   ├── domains_redirects_set .... [v2] domain, path, to, type, www : Crée ou modifie une redirection
+│   │   └── domains_redirects_delete ... [v2] domain, path, confirm : Supprime une redirection
+│   ├── shared_roots              (multidomaine : pas d'outil ni d'API dans cPanel, le serveur le fait lui-même)
+│   │   ├── domains_shared_roots_list ... Groupes de domaines qui pointent vers le même dossier (calculé à partir de la racine de chaque domaine)
+│   │   ├── domains_shared_roots_create ... [v2] domains, document_root, confirm : Fait pointer plusieurs domaines ou sous-domaines vers le même dossier : crée ceux qui manquent avec cette racine, change la racine des autres ; montre ce qui va changer avant d'agir
+│   │   └── domains_shared_roots_remove ... [v2] domain, document_root, confirm : Sort un domaine d'un groupe en lui donnant son propre dossier
+│   ├── aliases
+│   │   ├── domains_aliases_create ... [v2] domain : Ajoute un domaine alias (le domaine doit pointer vers le serveur)
+│   │   └── domains_aliases_delete ... [v2] domain : Retire un domaine alias. Confirmation demandée à l'utilisateur dans son client.
+│   └── addons
+│       ├── domains_addons_create .... [v2] domain, root : Ajoute un domaine supplémentaire avec son dossier
+│       └── domains_addons_delete .... [v2] domain : Retire un domaine supplémentaire (le dossier et ses fichiers restent). Confirmation demandée à l'utilisateur dans son client.
+├── ssl
+│   ├── ssl_certificates_list ........ warn_days : Certificats par site, émetteur, expiration, jours restants, alertes
+│   ├── ssl_certificates_get ......... domain : Certificat d'un domaine : noms couverts (www compris ou non), émetteur, dates, jours restants, type de clé, auto-signé ou non
+│   ├── ssl_coverage_get ............. warn_days : Vérifie tous les domaines : sans certificat, expiré, expirant bientôt, auto-signé, www non couvert ; ce qui demande une action en premier
+│   ├── letsencrypt               (outil Let's Encrypt d'o2switch, sans API connue : à vérifier)
+│   │   ├── ssl_letsencrypt_list ..... [idée] Certificats gérés par l'outil Let's Encrypt et domaines qui peuvent en recevoir un
+│   │   ├── ssl_letsencrypt_issue .... [idée] domain, include_www, confirm : Génère et installe un certificat (validation http-01, clé RSA 2048) ; jamais en mode simulation silencieuse
+│   │   ├── ssl_letsencrypt_renew .... [idée] domain : Renouvelle un certificat (normalement automatique)
+│   │   └── ssl_letsencrypt_delete ... [idée] domain, confirm : Retire le certificat d'un domaine
+│   ├── autossl                   (AutoSSL de cPanel ; retiré chez o2switch, masqué s'il est absent)
+│   │   ├── ssl_autossl_problems_get ... Problèmes signalés par AutoSSL pour chaque domaine (pourquoi le certificat n'a pas pu être émis)
+│   │   ├── ssl_autossl_exclusions_list ... Domaines exclus d'AutoSSL
+│   │   ├── ssl_autossl_run .......... [v2] Lance une vérification AutoSSL (émission ou renouvellement)
+│   │   └── ssl_autossl_exclusions_set ... [v2] domain, excluded : Exclut un domaine d'AutoSSL ou le réintègre
+│   └── manual
+│       ├── ssl_manual_install ....... [v2] domain, certificate_file, key_file, cabundle_file, confirm : Installe un certificat à partir de fichiers du dossier d'envoi local ; la clé privée est envoyée à cPanel sans jamais passer par l'IA
+│       └── ssl_manual_delete ........ [v2] domain, confirm : Désinstalle le certificat d'un domaine
+├── mysql
+│   ├── mysql_restrictions_get ....... Règles de nommage : préfixe obligatoire, longueur maximale des noms de bases et d'utilisateurs
+│   ├── databases
+│   │   ├── mysql_databases_list ..... Bases (taille, utilisateurs), utilisateurs MySQL, version du serveur
+│   │   ├── mysql_databases_create ... [v2] name : Crée une base (le préfixe du compte est ajouté si absent)
+│   │   ├── mysql_databases_rename ... [v2] database, new_name, confirm : Renomme une base (les droits suivent)
+│   │   ├── mysql_databases_delete ... [v2] database : Supprime une base ; une copie SQL est d'abord enregistrée sur cet ordinateur. Confirmation demandée à l'utilisateur dans son client.
+│   │   └── mysql_databases_export ... [v2] database, what, tables : Exporte une base en fichier .sql enregistré sur cet ordinateur (structure, données ou les deux)
+│   ├── users
+│   │   ├── mysql_users_create ....... [v2] name : Crée un utilisateur ; mot de passe généré localement, enregistré dans le fichier de paramétrage, jamais affiché
+│   │   ├── mysql_users_password_set ... [v2] user, confirm : Change le mot de passe : généré localement, enregistré dans le fichier de paramétrage, jamais affiché
+│   │   ├── mysql_users_rename ....... [v2] user, new_name, confirm : Renomme un utilisateur (ses droits suivent)
+│   │   └── mysql_users_delete ....... [v2] user, confirm : Supprime un utilisateur (les bases restent)
+│   ├── privileges
+│   │   ├── mysql_privileges_get ..... user, database : Droits d'un utilisateur sur une base
+│   │   ├── mysql_privileges_set ..... [v2] user, database, grant, revoke : Donne ou retire des droits précis à un utilisateur sur une base ; « ALL PRIVILEGES » seulement si demandé explicitement
+│   │   └── mysql_privileges_revoke_all ... [v2] user, database, confirm : Retire tout accès d'un utilisateur à une base
+│   ├── remote
+│   │   ├── mysql_remote_list ........ Adresses autorisées (IP, nom d'hôte, motif avec %) et leur note ; signale les entrées trop ouvertes comme « % »
+│   │   ├── mysql_remote_add ......... [v2] host, note, current_ip : Autorise une adresse ; refuse « % » (tout Internet) et les motifs trop larges sauf confirmation renforcée. Confirmation demandée à l'utilisateur dans son client.
+│   │   └── mysql_remote_remove ...... [v2] host, confirm : Retire une adresse autorisée
+│   ├── tables
+│   │   ├── mysql_tables_list ........ [v2] database : Tables d'une base : nombre de lignes (estimé), taille, moteur, interclassement
+│   │   ├── mysql_tables_describe .... [v2] database, table : Structure d'une table : colonnes, types, valeurs par défaut, clés, index, clés étrangères
+│   │   ├── mysql_tables_create ...... [v2] database, sql : Crée une table (CREATE TABLE montré avant exécution). Confirmation demandée à l'utilisateur dans son client.
+│   │   ├── mysql_tables_alter ....... [v2] database, table, sql : Modifie la structure d'une table (ALTER TABLE) ; copie de la table enregistrée avant. Confirmation demandée à l'utilisateur dans son client.
+│   │   └── mysql_tables_drop ........ [v2] database, table : Supprime une table ; export .sql enregistré sur cet ordinateur avant. Confirmation demandée à l'utilisateur dans son client.
+│   └── query
+│       ├── mysql_query_read ......... [v2] database, sql, max_rows : Exécute une requête en lecture seule (SELECT, SHOW, DESCRIBE, EXPLAIN) dans une transaction READ ONLY ; nombre de lignes limité
+│       └── mysql_query_write ........ [v2] database, sql : Exécute INSERT, UPDATE ou DELETE : simulée d'abord (nombre de lignes touchées, puis annulation), puis appliquée après confirmation. Confirmation demandée à l'utilisateur dans son client.
+├── files
+│   ├── files_list ................... path, show_hidden : Contenu d'un dossier ; fichiers cachés ignorés par défaut, entrées sensibles toujours masquées
+│   ├── files_read ................... path : Contenu d'un fichier texte (taille limitée, fichiers sensibles refusés)
+│   ├── files_info_get ............... path : Infos d'un fichier ou dossier : type, taille, droits, propriétaire, dernière modification (occupation globale : account_disk_get)
+│   ├── files_folder_create .......... [v2] path : Crée un dossier
+│   ├── files_create ................. [v2] path, content : Crée un fichier texte (refuse d'écraser un fichier existant)
+│   ├── files_modify ................. [v2] path, content, expected_sha256 : Remplace le contenu d'un fichier texte ; refuse si le fichier a changé depuis la lecture (empreinte expected_sha256)
+│   ├── files_import ................. [v2] file, to_folder, overwrite : Importe un fichier du dossier d'envoi local (outbox) vers le compte
+│   ├── files_rename ................. [v2] path, to : Renomme ou déplace un fichier ou un dossier
+│   ├── files_permissions_set ........ [v2] path, mode, confirm : Change les droits (ex. 644, 755) ; refuse 777 et les droits d'écriture pour tous sauf confirmation
+│   ├── files_delete ................. [v2] path, confirm : Met un fichier ou dossier à la corbeille de cPanel ; jamais de suppression définitive
+│   ├── trash
+│   │   ├── files_trash_list ......... [v2] Contenu de la corbeille : nom, chemin d'origine, date de suppression
+│   │   └── files_trash_restore ...... [v2] name : Restaure un élément de la corbeille à son emplacement d'origine
+│   ├── archives
+│   │   ├── files_archives_create .... [v2] paths, archive, format : Copie des fichiers ou dossiers dans une archive compressée sur le compte ; n'écrase jamais une archive existante
+│   │   ├── files_archives_extract ... [v2] archive, to_folder, overwrite : Extrait une archive dans un dossier ; refuse d'écraser des fichiers existants sauf confirmation
+│   │   └── files_archives_download ... [idée] paths, format : Crée l'archive et l'enregistre sur cet ordinateur (dossier de téléchargement du fichier de paramétrage) ; à vérifier : téléchargement de fichiers binaires par l'API
+│   └── indexes
+│       ├── files_indexes_list ....... dir : Réglage de chaque sous-dossier : hérité, standard, détaillé ou désactivé
+│       ├── files_indexes_get ........ dir : Réglage d'un dossier
+│       └── files_indexes_set ........ [v2] dir, type : Change le réglage d'un dossier
+├── ftp
+│   ├── accounts
+│   │   ├── ftp_accounts_list ........ Comptes FTP : identifiant, dossier, espace utilisé, quota, type ; serveur et port de connexion
+│   │   ├── ftp_accounts_create ...... [v2] login, domain, home, quota_mb : Crée un compte FTP limité à un dossier ; mot de passe généré localement, enregistré dans le fichier de paramétrage, jamais affiché
+│   │   ├── ftp_accounts_modify ...... [v2] login, home, quota_mb : Modifie le dossier accessible ou le quota
+│   │   ├── ftp_accounts_password_set ... [v2] login, confirm : Change le mot de passe : généré localement, enregistré dans le fichier de paramétrage, jamais affiché
+│   │   └── ftp_accounts_delete ...... [v2] login, confirm : Supprime le compte FTP (les fichiers restent)
+│   └── sessions
+│       ├── ftp_sessions_list ........ Connexions FTP ouvertes : compte, adresse, activité, depuis quand
+│       └── ftp_sessions_kill ........ [v2] login : Coupe une connexion FTP
+├── ssh                           (toute action est confirmée par l'utilisateur dans son client)
+│   ├── ssh_access_get ............... [v2] État de l'accès SSH : activé ou non, hôte, port, IP autorisées / limite autorisée, clés autorisées
+│   ├── access
+│   │   ├── ssh_access_list .......... [idée] IP autorisées (adresse, commentaire, date d'ajout, expiration) et limite : nombre maximum d'IP permis, nombre utilisé, places restantes
+│   │   ├── ssh_access_add ........... [idée] ip, comment, current_ip : Autorise une IP ; refuse si la limite est atteinte (indique laquelle retirer). Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
+│   │   └── ssh_access_remove ........ [idée] ip : Retire une IP autorisée. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
+│   ├── keys
+│   │   ├── ssh_keys_list ............ [v2] Clés publiques : nom, type, taille, empreinte, autorisée ou non ; jamais de clé privée
+│   │   ├── ssh_keys_import .......... [v2] name, public_key : Importe une clé publique ; refuse tout texte qui ressemble à une clé privée
+│   │   ├── ssh_keys_authorize ....... [v2] name : Autorise une clé à se connecter. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
+│   │   ├── ssh_keys_deauthorize ..... [v2] name : Retire l'autorisation d'une clé
+│   │   └── ssh_keys_delete .......... [v2] name : Supprime une clé publique. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
+│   └── commands
+│       ├── ssh_commands_run ......... [v2] command, cwd, timeout_s : Exécute une commande sur le serveur. Chaque commande est montrée telle quelle et confirmée par l'utilisateur avant de partir ; sans client capable de demander cette confirmation, l'outil refuse. Clé privée lue localement, empreinte du serveur vérifiée, sortie tronquée.
+│       └── ssh_commands_history ..... [v2] limit : Journal local des commandes : date, commande, confirmée ou refusée, code de sortie
+├── terminal                      (shell qui garde son état, via SSH ; chaque saisie est confirmée par l'utilisateur)
+│   ├── sessions
+│   │   ├── terminal_sessions_open ... [v2] cwd, idle_timeout_min : Ouvre une session shell sur le serveur ; fermée automatiquement après une période d'inactivité. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
+│   │   ├── terminal_sessions_list ... [v2] Sessions ouvertes : identifiant, dossier courant, ouverture, dernière activité
+│   │   ├── terminal_sessions_send ... [v2] session_id, input, enter, wait_ms : Envoie une saisie (commande ou réponse à un programme) ; chaque saisie est montrée telle quelle et confirmée par l'utilisateur avant d'être envoyée. Les programmes plein écran (nano, vim, top) ne sont pas pris en charge.
+│   │   ├── terminal_sessions_read ... [v2] session_id, wait_ms : Lit la sortie apparue depuis la dernière lecture (tronquée si très longue)
+│   │   ├── terminal_sessions_interrupt ... [v2] session_id : Interrompt la commande en cours (Ctrl+C)
+│   │   └── terminal_sessions_close ... [v2] session_id : Ferme la session
+│   └── terminal_history ............. [v2] limit : Journal local de toutes les saisies : date, session, texte, confirmée ou refusée
+├── cron                          (créer ou modifier une tâche est confirmé par l'utilisateur)
+│   ├── jobs
+│   │   ├── cron_jobs_list ........... [v2] Tâches planifiées : commande, planning (minute heure jour mois jour-de-semaine), planning en clair, prochaine exécution
+│   │   ├── cron_jobs_create ......... [v2] command, minute, hour, day, month, weekday, preset : Crée une tâche planifiée ; la commande et son planning sont montrés à l'utilisateur. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
+│   │   ├── cron_jobs_modify ......... [v2] job_key, command, minute, hour, day, month, weekday, preset : Modifie la commande ou le planning d'une tâche ; l'avant et l'après sont montrés à l'utilisateur. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
+│   │   └── cron_jobs_delete ......... [v2] job_key : Supprime une tâche planifiée. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
+│   └── email
+│       ├── cron_email_get ........... [v2] Adresse qui reçoit par e-mail la sortie des tâches planifiées
+│       └── cron_email_set ........... [v2] email : Change cette adresse (vide = aucun e-mail)
+├── git
+│   ├── git_repositories_list ........ Dépôts Git™ Version Control et déploiements
+│   ├── git_repositories_create ...... [v2] clone_url, path, name : Clone un dépôt distant dans un dossier du compte, ou crée un dépôt vide
+│   ├── git_repositories_modify ...... [v2] repository, name, branch : Change le nom affiché ou la branche suivie
+│   ├── git_repositories_pull ........ [v2] repository : Met à jour le dépôt depuis le dépôt distant
+│   ├── git_repositories_delete ...... [v2] repository, confirm : Retire le dépôt de la gestion cPanel (les fichiers restent)
+│   └── deployments
+│       ├── git_deployments_list ..... [v2] repository : Historique des déploiements : date, état, journal
+│       └── git_deployments_run ...... [v2] repository, confirm : Lance le déploiement décrit par .cpanel.yml
+├── email
+│   ├── accounts
+│   │   ├── email_accounts_list ...... domain : Adresses e-mail : espace utilisé, quota, suspension (les redirections sont dans email_forwarders_list)
+│   │   ├── email_accounts_create .... [v2] address, quota_mb, send_welcome : Crée une adresse e-mail ; le mot de passe est généré localement et enregistré dans le fichier de paramétrage, jamais affiché
+│   │   ├── email_accounts_modify .... [v2] address, quota_mb, suspend_login, suspend_incoming, suspend_outgoing : Modifie une adresse : quota, suspension de la connexion / réception / envoi
+│   │   ├── email_accounts_password_set ... [v2] address, confirm : Change le mot de passe : nouveau mot de passe généré localement, enregistré dans le fichier de paramétrage, jamais affiché
+│   │   └── email_accounts_delete .... [v2] address, confirm : Supprime une adresse et tous ses messages
+│   ├── forwarders
+│   │   ├── email_forwarders_list .... domain : Redirections d'adresses et redirections de domaines entiers
+│   │   ├── email_forwarders_create ... [v2] address, to : Crée une redirection d'une adresse vers une autre
+│   │   └── email_forwarders_delete ... [v2] address, to, confirm : Supprime une redirection
+│   ├── autoresponders
+│   │   ├── email_autoresponders_list ... domain : Réponses automatiques d'un domaine : adresse, objet
+│   │   ├── email_autoresponders_get ... address : Détail d'une réponse automatique : nom, objet, texte, HTML ou non, intervalle, dates de début et de fin
+│   │   ├── email_autoresponders_set ... [v2] address, from_name, subject, body, html, interval_hours, start, stop : Crée ou modifie une réponse automatique
+│   │   └── email_autoresponders_delete ... [v2] address, confirm : Supprime une réponse automatique
+│   ├── lists                     (Mailman ; les abonnés se gèrent dans Mailman)
+│   │   ├── email_lists_list ......... domain : Listes de diffusion : nom, domaine, publique ou privée, espace utilisé
+│   │   ├── email_lists_create ....... [v2] name, domain, private : Crée une liste ; le mot de passe d'administration est généré localement et enregistré dans le fichier de paramétrage
+│   │   ├── email_lists_modify ....... [v2] list, private, delegates : Modifie une liste : publique ou privée, administrateurs délégués
+│   │   └── email_lists_delete ....... [v2] list, confirm : Supprime une liste et ses archives
+│   ├── filters
+│   │   ├── email_filters_list ....... address : Filtres d'une boîte ou du compte : nom, actif, règles et actions
+│   │   ├── email_filters_get ........ filter_name, address : Règles et actions d'un filtre
+│   │   ├── email_filters_set ........ [v2] filter_name, address, rules, actions, enabled : Crée ou modifie un filtre : règles (champ, condition, valeur) et actions (déplacer, rediriger, supprimer, refuser)
+│   │   └── email_filters_delete ..... [v2] filter_name, address, confirm : Supprime un filtre
+│   ├── spam
+│   │   ├── email_spam_get ........... Réglages anti-spam : actif, seuil de score, dossier spam, suppression automatique et son seuil
+│   │   └── email_spam_set ........... [v2] enabled, score_threshold, spam_box, auto_delete, auto_delete_score : Modifie les réglages anti-spam
+│   ├── messages
+│   │   ├── email_messages_list ...... address, limit, new_since_last_call, unread_only, folder : Derniers messages : uid, objet, aperçu, expéditeur, destinataires, date, taille, lu, indicateur, format (html, text, html+text), pièces jointes (part, nom, type PDF/PNG…, taille)
+│   │   ├── email_messages_read ...... address, uid, folder, max_chars : Message complet : en-têtes, format, texte (HTML converti), pièces jointes (part, nom, type, taille)
+│   │   ├── email_messages_modify .... [v2] address, uids, folder, seen, flagged, pinned : Marque comme lu / non lu, ajoute ou retire un indicateur, épingle
+│   │   ├── email_messages_move ...... [v2] address, uids, folder, to_folder : Déplace des messages
+│   │   └── email_messages_delete .... [v2] address, uids, folder, permanent, confirm : Met à la corbeille ; suppression définitive seulement avec permanent + confirm
+│   ├── drafts                    (seul chemin pour envoyer : brouillon → modifications → envoi)
+│   │   ├── email_drafts_create ...... [v2] address, reply_to_uid, reply_all, forward_uid, folder : Crée un brouillon vide, ou une réponse (reply_to_uid, reply_all) ou un transfert (forward_uid) pré-remplis ; renvoie draft_id
+│   │   ├── email_drafts_list ........ [v2] address : Liste les brouillons : draft_id, objet, expéditeur, destinataires, dernière modification, pièces jointes
+│   │   ├── email_drafts_get ......... [v2] address, draft_id : Aperçu complet du brouillon tel qu'il sera envoyé (signature comprise), avec les points à vérifier
+│   │   ├── email_drafts_sender_set ... [v2] address, draft_id, from, display_name : Change l'expéditeur : adresse (boîte configurée ou alias autorisé) et nom affiché
+│   │   ├── email_drafts_recipients_set ... [v2] address, draft_id, to, cc, bcc, mode : Change les destinataires (à, cc, cci) : remplacer, ajouter ou retirer
+│   │   ├── email_drafts_subject_set ... [v2] address, draft_id, subject : Change l'objet
+│   │   ├── email_drafts_body_set .... [v2] address, draft_id, body, format : Change le texte du message (la citation d'une réponse est conservée)
+│   │   ├── email_drafts_signature_set ... [v2] address, draft_id, signature_id : Choisit la signature du brouillon, ou l'enlève
+│   │   ├── email_drafts_attachments_add ... [v2] address, draft_id, file, from_uid, from_part, from_folder : Ajoute une pièce jointe : fichier du dossier d'envoi local, ou pièce jointe d'un autre message
+│   │   ├── email_drafts_attachments_remove ... [v2] address, draft_id, part : Retire une pièce jointe du brouillon
+│   │   ├── email_drafts_send ........ [v2] address, draft_id, confirm : Envoie le brouillon (SMTP), le range dans Envoyés et le retire des Brouillons ; sans confirm, renvoie seulement l'aperçu final
+│   │   └── email_drafts_delete ...... [v2] address, draft_id, confirm : Supprime un brouillon
+│   ├── attachments
+│   │   └── email_attachments_get .... address, uid, part, folder : Enregistre une pièce jointe sur cet ordinateur et renvoie son chemin, nom, type, taille et SHA-256 ; le contenu n'est ni lu ni transmis
+│   ├── folders
+│   │   ├── email_folders_list ....... [v2] address : Dossiers, nombre de messages, non lus
+│   │   ├── email_folders_create ..... [v2] address, name, parent : Crée un dossier
+│   │   ├── email_folders_rename ..... [v2] address, folder, new_name : Renomme un dossier
+│   │   └── email_folders_delete ..... [v2] address, folder, confirm : Supprime un dossier (vide uniquement, sauf confirmation)
+│   ├── signatures                (gardées localement : cPanel n'a pas d'API pour celles du webmail)
+│   │   ├── email_signatures_list .... [v2] address : Liste les signatures : signature_id, nom, boîtes où elle est utilisée par défaut, aperçu
+│   │   ├── email_signatures_get ..... [v2] signature_id : Contenu complet d'une signature (texte et HTML)
+│   │   ├── email_signatures_create ... [v2] name, text, html, default_for : Crée une signature
+│   │   ├── email_signatures_modify ... [v2] signature_id, name, text, html, default_for : Modifie une signature (seuls les champs donnés changent)
+│   │   └── email_signatures_delete ... [v2] signature_id, confirm : Supprime une signature (les brouillons qui l'utilisent la perdent)
+│   ├── auth
+│   │   ├── email_auth_get ........... domain : État SPF, DKIM et DMARC de chaque domaine (valide, absent, incorrect, enregistrement attendu) et PTR du serveur. Les clés privées DKIM ne sont jamais lues
+│   │   ├── email_auth_spf_set ....... [v2] domain : Installe ou répare l'enregistrement SPF recommandé d'un domaine (zone DNS modifiée). Confirmation demandée à l'utilisateur dans son client.
+│   │   ├── email_auth_dkim_set ...... [v2] domain, enabled : Active ou désactive DKIM pour un domaine (la clé privée reste sur le serveur). Confirmation demandée à l'utilisateur dans son client.
+│   │   └── email_auth_dmarc_set ..... [v2] domain, policy, report_email : Ajoute ou retire l'enregistrement DMARC d'un domaine. Confirmation demandée à l'utilisateur dans son client.
+│   ├── routing
+│   │   ├── email_routing_get ........ domain : Enregistrements MX et routage de chaque domaine (local, distant, automatique)
+│   │   ├── email_routing_set ........ [v2] domain, routing : Change le routage d'un domaine (local, backup, remote, auto). Mal réglé, les mails n'arrivent plus. Confirmation demandée à l'utilisateur dans son client.
+│   │   ├── email_routing_mx_add ..... [v2] domain, exchanger, priority : Ajoute un enregistrement MX. Confirmation demandée à l'utilisateur dans son client.
+│   │   └── email_routing_mx_delete ... [v2] domain, exchanger, priority : Supprime un enregistrement MX. Confirmation demandée à l'utilisateur dans son client.
+│   ├── default
+│   │   ├── email_default_get ........ domain : Comportement de chaque domaine : refus avec message d'erreur, suppression silencieuse ou envoi vers une adresse
+│   │   └── email_default_set ........ [v2] domain, action, target : Change ce comportement (refuser, supprimer, transférer vers une adresse)
+│   └── delivery
+│       ├── email_delivery_trace ..... address : Chemin que suivrait un message vers une adresse (boîte, redirections, filtres, serveur distant)
+│       └── email_delivery_search .... [idée] sender, recipient, since, status : Recherche dans le journal des envois et réceptions : remis, refusé, en attente, avec la raison (à vérifier : pas de module UAPI EmailTrack, peut-être API2)
+├── calendars                     (CalDAV, mêmes identifiants que la boîte)
+│   ├── calendars_list ............... [v2] address : Calendriers d'une boîte : nom, couleur, nombre d'événements
+│   ├── calendars_create ............. [v2] address, name, color : Crée un calendrier
+│   ├── calendars_delete ............. [v2] address, calendar, confirm : Supprime un calendrier et ses événements
+│   ├── calendars_delegates_list ..... Calendriers partagés avec d'autres utilisateurs du compte (lecture ou modification)
+│   ├── calendars_delegates_set ...... [v2] address, delegate, access : Partage un calendrier avec une autre boîte, change ou retire le partage
+│   └── events
+│       ├── calendars_events_list .... [v2] address, calendar, from, to : Événements d'une période
+│       ├── calendars_events_get ..... [v2] address, calendar, event_id : Détail d'un événement : horaires, lieu, description, participants, rappels
+│       ├── calendars_events_create ... [v2] address, calendar, title, start, end, all_day, location, description, attendees, reminder_minutes : Crée un événement
+│       ├── calendars_events_modify ... [v2] address, calendar, event_id, title, start, end, location, description, attendees : Modifie un événement (seuls les champs donnés changent)
+│       └── calendars_events_delete ... [v2] address, calendar, event_id, confirm : Supprime un événement
+├── dns
+│   ├── dns_zone_get ................. zone : Enregistrements DNS décodés, avec leur numéro de ligne
+│   └── records
+│       ├── dns_records_add .......... [v2] zone, name, type, value, ttl, priority : Ajoute un enregistrement
+│       ├── dns_records_modify ....... [v2] zone, line, name, type, value, ttl, priority : Modifie un enregistrement repéré par son numéro de ligne, vérifié avant écriture
+│       └── dns_records_delete ....... [v2] zone, line, confirm : Supprime un enregistrement ; refuse SOA et NS de la zone
+├── errorlog
+│   ├── webserver
+│   │   └── errorlog_webserver_read ... domain, max_lines, search : Dernières erreurs du serveur web : erreurs et avertissements PHP, fichiers manquants, accès refusés, erreurs de .htaccess
+│   └── suexec
+│       └── errorlog_suexec_read ..... domain, max_lines, search : Derniers événements suEXEC : scripts (CGI, PHP exécutés au nom du compte) refusés par le serveur, le plus souvent à cause de mauvais droits ou propriétaire
+├── stats
+│   ├── stats_bandwidth_get .......... Bande passante par domaine
+│   ├── stats_sites_list ............. Où ouvrir les rapports de visites (AWStats, Webalizer, Analog) de chaque domaine
+│   ├── stats_traffic_get ............ [idée] domain, days : Visites jour par jour d'un domaine : pages vues, visiteurs, données (à vérifier : Stats::get_stats_daily, paramètres non confirmés)
+│   └── stats_resources_get .......... [idée] Consommation CPU, mémoire, processus et entrées/sorties par rapport aux limites du compte (à vérifier : CloudLinux, pas d'API cPanel connue)
+├── php
+│   ├── php_versions_list ............ Version PHP globale du compte et de chaque site (hérite du global ou non), versions installées sur le serveur
+│   ├── php_settings_list ............ domain, changed_only : Liste les réglages PHP et leur valeur, globalement ou pour un domaine : version, chaque option (valeur actuelle, valeur par défaut, modifiée ou non), lignes du php.ini personnalisé, emplacement des php.ini ; extensions : non exposées par l'API cPanel
+│   ├── versions
+│   │   └── php_versions_set ......... [v2] domains, version, confirm : Change la version PHP d'un ou plusieurs sites, ou le fait revenir à la version globale ; montre l'avant et l'après
+│   ├── options
+│   │   ├── php_options_set .......... [v2] domain, options : Change une ou plusieurs options, globalement ou pour un domaine ; refuse les noms inconnus et montre l'avant et l'après
+│   │   └── php_options_reset ........ [v2] domain, names : Remet des options à leur valeur par défaut
+│   └── extensions                (« Sélectionner une version de PHP » de CloudLinux chez o2switch, sans API cPanel)
+│       ├── php_extensions_list ...... [idée] version : Extensions disponibles et activées pour une version de PHP (via le sélecteur CloudLinux ou « php -m » en SSH)
+│       └── php_extensions_set ....... [idée] version, enable, disable, confirm : Active ou désactive des extensions pour une version de PHP
+├── apache
+│   ├── handlers                  (gestionnaires Apache ; ceux du système ne sont ni modifiables ni supprimables)
+│   │   ├── apache_handlers_list ..... origin : Gestionnaires : extension, programme, origine (système = fixé par l'hébergeur, utilisateur = créé sur le compte)
+│   │   ├── apache_handlers_create ... [v2] extension, handler : Crée un gestionnaire pour une extension ; refuse une extension déjà prise par un gestionnaire système
+│   │   ├── apache_handlers_modify ... [v2] extension, handler : Change le programme d'un gestionnaire utilisateur ; refuse les gestionnaires système
+│   │   └── apache_handlers_delete ... [v2] extension, confirm : Supprime un gestionnaire utilisateur ; refuse les gestionnaires système
+│   └── mime                      (types MIME ; ceux du système ne sont ni modifiables ni supprimables)
+│       ├── apache_mime_list ......... origin, search : Types MIME : type, extensions, origine (système ou utilisateur) ; recherche par extension ou type
+│       ├── apache_mime_create ....... [v2] type, extensions : Associe des extensions à un type MIME ; refuse une extension déjà associée par le système
+│       ├── apache_mime_modify ....... [v2] type, extensions : Change les extensions d'un type MIME utilisateur ; refuse les types système
+│       └── apache_mime_delete ....... [v2] type, confirm : Supprime un type MIME utilisateur ; refuse les types système
+├── softaculous                   (API propre à Softaculous, via cPanel ; accès par jeton à vérifier)
+│   ├── apps
+│   │   ├── softaculous_apps_list .... [idée] search : Applications disponibles : nom, catégorie, version, description ; recherche par nom ou catégorie
+│   │   └── softaculous_apps_install ... [idée] app, domain, path, site_name, admin_user, admin_email, language, confirm : Installe une application sur un domaine et un dossier ; base de données créée automatiquement ; mot de passe administrateur généré localement, enregistré dans le fichier de paramétrage, jamais affiché ; refuse un dossier qui contient déjà des fichiers
+│   ├── installations
+│   │   ├── softaculous_installations_list ... [idée] Applications installées : nom, version, dernière version disponible (mise à jour en attente), adresse, dossier, base de données, date d'installation, mise à jour automatique
+│   │   ├── softaculous_installations_get ... [idée] installation_id : Détail d'une installation : version, chemin, base, extensions et thèmes, sauvegardes, réglages de mise à jour
+│   │   ├── softaculous_installations_upgrade ... [idée] installation_id, backup_first, confirm : Met à jour une application ; fait une sauvegarde avant, sauf si désactivé
+│   │   ├── softaculous_installations_autoupgrade_set ... [idée] installation_id, core, plugins, themes : Règle les mises à jour automatiques (application, extensions, thèmes)
+│   │   └── softaculous_installations_remove ... [idée] installation_id, remove_files, remove_database, confirm : Désinstalle une application ; sauvegarde complète d'abord, puis fichiers et base retirés seulement si demandé
+│   └── backups
+│       ├── softaculous_backups_list ... [idée] installation_id : Sauvegardes : application, date, taille, contenu (fichiers, base)
+│       ├── softaculous_backups_create ... [idée] installation_id : Sauvegarde une installation (fichiers et base)
+│       └── softaculous_backups_restore ... [idée] backup, confirm : Restaure une sauvegarde ; l'état actuel est sauvegardé avant
+├── errorpage
+│   ├── errorpage_list ............... domain : Pour chaque site : codes d'erreur qui ont leur propre page, et règles ErrorDocument du .htaccess (prioritaires)
+│   ├── errorpage_get ................ domain, code : Contenu de la page d'erreur d'un site pour un code, et la règle qui s'applique réellement (.htaccess, page cPanel ou page par défaut du serveur)
+│   ├── errorpage_set ................ [v2] domain, code, content : Crée ou remplace la page d'erreur d'un site pour un code ; l'ancienne version part à la corbeille ; prévient si une règle du .htaccess l'emporte
+│   └── errorpage_delete ............. [v2] domain, code, confirm : Retire la page d'erreur personnalisée (mise à la corbeille) ; le serveur reprend sa page par défaut
+├── backups
+│   ├── backups_list ................. Sauvegardes du compte disponibles
+│   ├── backups_create ............... [v2] notify_email : Crée une sauvegarde complète du compte dans le dossier personnel (peut prendre du temps et de la place)
+│   └── restore
+│       ├── backups_restore_list ..... path : Contenu d'un dossier dans les sauvegardes, avant de restaurer
+│       ├── backups_restore_find ..... path : Sauvegardes qui contiennent un fichier ou un dossier : date, taille, identifiant
+│       └── backups_restore_file ..... [v2] path, backup_id, overwrite : Restaure un fichier ou un dossier depuis une sauvegarde ; sans écrasement par défaut (la version actuelle est d'abord copiée dans la corbeille). Confirmation demandée à l'utilisateur dans son client.
+├── api
+│   └── api_search ................... query, limit : Cherche dans la documentation officielle de l'API cPanel (mots anglais ou français) et renvoie le lien direct de chaque page trouvée
+├── logs
+│   ├── logs_access_read ............. [idée] domain, lines, search : Dernières lignes du journal d'accès d'un domaine, avec filtre (adresse, page, code HTTP) (à vérifier : journaux bruts compressés, lecture par l'API incertaine)
+│   ├── logs_archives_list ........... Archives mensuelles des journaux d'accès gardées dans le compte, avec leur taille
+│   ├── logs_settings_get ............ Archivage mensuel des journaux activé ou non, suppression des anciennes archives
+│   ├── logs_settings_set ............ [v2] archive, prune : Change ces réglages
+│   └── logs_phperrors_list .......... domain : Fichiers error_log de PHP d'un site, avec taille et date (lecture avec files_read)
+├── nodejs                        (applications Passenger (« Setup Node.js App ») ; à vérifier : le sélecteur CloudLinux d'o2switch peut ne pas les lister)
+│   ├── nodejs_apps_list ............. Applications : nom, dossier, domaine et adresse, mode, état ; variables d'environnement par nom seulement (jamais les valeurs)
+│   ├── nodejs_apps_restart .......... [v2] name : Redémarre une application
+│   ├── nodejs_apps_enable ........... [v2] name, enabled : Active ou désactive une application
+│   ├── nodejs_apps_modify ........... [v2] name, domain, base_uri, mode, env_name : Change le domaine, l'adresse, le mode ou une variable d'environnement (valeur secrète lue dans le fichier de paramétrage, jamais donnée par l'IA)
+│   ├── nodejs_apps_deps_install ..... [v2] name : Installe les dépendances (npm install)
+│   └── nodejs_apps_versions_list .... [idée] Versions de Node.js et Python disponibles (à vérifier : sélecteur CloudLinux d'o2switch)
+├── security
+│   ├── security_lastlogin_get ....... Adresse IP de la dernière connexion à cPanel (une adresse inconnue est un signal d'alerte)
+│   ├── ipblocker
+│   │   ├── security_ipblocker_list ... [idée] Adresses bloquées (à vérifier : pas de fonction de liste dans l'API, lecture des règles .htaccess)
+│   │   ├── security_ipblocker_add ... [v2] ip : Bloque une adresse, une plage ou un réseau (CIDR) ; refuse de bloquer l'adresse actuelle de l'utilisateur
+│   │   └── security_ipblocker_remove ... [v2] ip : Débloque une adresse
+│   ├── privacy
+│   │   ├── security_privacy_list .... dir : Sous-dossiers et leur protection
+│   │   ├── security_privacy_get ..... dir : Protection d'un dossier : nom affiché, utilisateurs autorisés (jamais leurs mots de passe)
+│   │   ├── security_privacy_set ..... [v2] dir, enabled, name : Active ou retire la protection d'un dossier
+│   │   ├── security_privacy_users_add ... [v2] dir, user : Ajoute un utilisateur ; mot de passe généré localement, enregistré dans le fichier de paramétrage, jamais affiché
+│   │   └── security_privacy_users_delete ... [v2] dir, user : Retire un utilisateur
+│   ├── hotlink
+│   │   ├── security_hotlink_get ..... Activée ou non, sites autorisés, extensions protégées, redirection
+│   │   └── security_hotlink_set ..... [v2] enabled, allowed_urls, extensions, redirect_url : Active, règle ou retire la protection
+│   └── modsecurity
+│       ├── security_modsecurity_list ... ModSecurity activé ou non pour chaque domaine
+│       └── security_modsecurity_set ... [v2] domains, enabled : Active ou désactive ModSecurity pour des domaines ; la désactivation est confirmée par l'utilisateur dans son client.
+├── audit                         (résumé en lecture seule des autres outils)
+│   └── audit_security_get ........... Risques classés par gravité : certificats expirés ou proches, AutoSSL, MySQL distant ouvert à tous, ModSecurity désactivé, PHP en fin de vie, FTP anonyme, SPF/DKIM, liste des fichiers visible, dernière connexion. Une vérification impossible est signalée sans bloquer les autres
+└── contacts                      (CardDAV, mêmes identifiants que la boîte)
+    ├── contacts_settings_get ........ Adresses CalDAV et CardDAV pour connecter un téléphone ou un logiciel de messagerie, carnet partagé activé ou non (aucun mot de passe affiché)
+    ├── contacts_books_list .......... [v2] address : Carnets d'adresses d'une boîte
+    ├── contacts_list ................ [v2] address, book, search, count : Contacts d'un carnet, avec recherche
+    ├── contacts_get ................. [v2] address, id : Fiche complète d'un contact
+    ├── contacts_create .............. [v2] address, name, email, phone, note : Ajoute un contact
+    ├── contacts_modify .............. [v2] address, id, fields : Modifie un contact
+    └── contacts_delete .............. [v2] address, id : Supprime un contact. Confirmation demandée à l'utilisateur dans son client.
+```
+
+| Outil | API cPanel / protocole |
+|---|---|
+| `account_info_get` | `Variables`, `Quota`, `ResourceUsage` |
+| `domains_list`, `domains_get`, `domains_shared_roots_list` | `DomainInfo`, `SubDomain`, `SSL`, `Mime` |
+| `domains_redirects_list` | `Mime::list_redirects` |
+| `api_search` | index public de la documentation (api.docs.cpanel.net) |
+| `ssl_certificates_list`, `ssl_certificates_get`, `ssl_coverage_get` | `SSL::installed_hosts` |
+| `ssl_autossl_problems_get`, `ssl_autossl_exclusions_list` | `SSL::get_autossl_problems`, `SSL::get_autossl_excluded_domains` |
+| `mysql_databases_list`, `mysql_privileges_get`, `mysql_remote_list`, `mysql_restrictions_get` | `Mysql` |
+| `files_list`, `files_read`, `files_info_get` | `Fileman` |
+| `ftp_accounts_list` | `Ftp::list_ftp_with_disk` |
+| `git_repositories_list` | `VersionControl`, `VersionControlDeployment` |
+| `account_disk_get` | `Quota`, `Email`, `Mysql` |
+| `email_accounts_list`, `email_forwarders_list`, `email_autoresponders_list`, `email_autoresponders_get`, `email_lists_list`, `email_filters_list`, `email_filters_get`, `email_spam_get` | `Email` |
+| `email_messages_list`, `email_messages_read`, `email_attachments_get` | IMAP (serveur trouvé avec `Email::get_client_settings`) |
+| `dns_zone_get` | `DNS::parse_zone` |
+| `errorlog_webserver_read`, `errorlog_suexec_read` | `Stats::get_site_errors` |
+| `stats_bandwidth_get` | `Stats::get_bandwidth` |
+| `php_versions_list`, `php_settings_list` | `LangPHP` |
+| `apache_handlers_list` | `Mime::list_handlers` |
+| `apache_mime_list` | `Mime::list_mime` |
+| `errorpage_list`, `errorpage_get` | `Fileman` (pages `<code>.shtml`, règles `.htaccess`) |
+| `backups_list` | `Backup::list_backups` |
+| `email_auth_get` | `EmailAuth::validate_current_spfs`, `validate_current_dkims`, `validate_current_dmarcs`, `validate_current_ptrs` |
+| `email_routing_get`, `email_default_get`, `email_delivery_trace` | `Email::list_mxs`, `Email::list_default_address`, `Email::trace_delivery` |
+| `contacts_settings_get`, `calendars_delegates_list` | `DAV::get_calendar_contacts_config`, `DAV::has_shared_global_addressbook`, `CCS::list_delegates` |
+| `security_lastlogin_get` | `LastLogin::get_last_or_current_logged_in_ip` |
+| `security_privacy_list`, `security_privacy_get` | `DirectoryPrivacy::list_directories`, `is_directory_protected`, `list_users` |
+| `security_hotlink_get` | `Mime::list_hotlinks` |
+| `security_modsecurity_list` | `ModSecurity::list_domains` |
+| `files_indexes_list`, `files_indexes_get` | `DirectoryIndexes::list_directories`, `get_indexing` |
+| `ftp_sessions_list` | `Ftp::list_sessions` |
+| `stats_sites_list` | `Stats::list_sites` |
+| `logs_archives_list`, `logs_settings_get`, `logs_phperrors_list` | `LogManager::list_archives`, `get_settings`, `list_error_logs` |
+| `backups_restore_list`, `backups_restore_find` | `Restore::directory_listing`, `Restore::query_file_info` |
+| `nodejs_apps_list` | `PassengerApps::list_applications` |
+| `audit_security_get` | combinaison des appels ci-dessus (plus `SSL`, `Mysql::get_host_notes`, `LangPHP`, `Ftp::allows_anonymous_ftp`) |
+
+## Connecter le serveur, étape par étape
+
+### 1. Vérifier les prérequis
+
+- **Node.js 18 ou plus récent** sur l'ordinateur où tourne votre client MCP. Vérifiez avec `node -v` dans un terminal ; sinon, installez-le depuis [nodejs.org](https://nodejs.org).
+- **Un accès réseau à votre cPanel** sur le port **2083** (HTTPS). Certains réseaux d'entreprise ou d'école bloquent ce port : si vous ne pouvez pas ouvrir `https://votre-serveur:2083` dans un navigateur depuis cet ordinateur, le serveur MCP n'y arrivera pas non plus.
+
+### 2. Trouver le nom d'hôte et le nom d'utilisateur
+
+- **Hôte** : le nom du serveur dans l'adresse de votre cPanel. Si vous vous connectez à `https://votreserveur.o2switch.net:2083/…`, l'hôte est `votreserveur.o2switch.net`. Utiliser le nom du serveur (plutôt que `votredomaine.fr`) évite les alertes de certificat.
+- **Nom d'utilisateur** : votre identifiant cPanel, aussi affiché sur l'accueil de cPanel dans *Informations générales › Utilisateur actuel*.
+
+### 3. Créer un jeton d'API
+
+1. Dans cPanel, ouvrez **Sécurité › Gérer les jetons d'API** (*Manage API Tokens*) et cliquez sur **Créer**.
+2. Nommez-le selon son usage (par ex. `mcp-lecture`).
+3. Fixez une **date d'expiration** (par ex. 3 à 6 mois). Vous en créerez un nouveau à l'expiration.
+4. Si votre cPanel propose de limiter le jeton à certaines fonctions, ne gardez que celles que l'IA doit voir.
+5. Cliquez sur **Créer** et copiez le jeton **tout de suite** : cPanel ne l'affiche qu'une fois.
+
+Traitez le jeton comme un mot de passe : ne le collez jamais dans une conversation avec une IA, ne le mettez jamais dans Git. S'il fuite, révoquez-le sur la même page.
+
+### 4. Ajouter le serveur à votre client MCP
+
+Le serveur est lancé par votre client MCP avec `npx`, qui le télécharge automatiquement. Remplacez les trois valeurs par les vôtres.
+
+**Claude Desktop** — ouvrez *Paramètres › Développeur › Modifier la configuration*, ou modifiez directement le fichier :
+
+| Système | Fichier |
+|---|---|
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` |
+
+```json
+{
+  "mcpServers": {
+    "cpanel": {
+      "command": "npx",
+      "args": ["-y", "cpanel-mcp-fr"],
+      "env": {
+        "CPANEL_HOST": "votreserveur.o2switch.net",
+        "CPANEL_USERNAME": "votre_utilisateur_cpanel",
+        "CPANEL_API_TOKEN": "VOTRE_JETON"
+      }
+    }
+  }
+}
+```
+
+Si le fichier contient déjà d'autres serveurs, ajoutez le bloc `"cpanel": {…}` à l'intérieur de l'objet `"mcpServers"` existant. Puis **quittez complètement Claude Desktop** (y compris depuis la barre des tâches ou la barre de menus) et rouvrez-le : la configuration n'est lue qu'au démarrage.
+
+**Claude Code** — une seule commande, valable dans tous vos projets :
+
+```bash
+claude mcp add cpanel --scope user \
+  -e CPANEL_HOST=votreserveur.o2switch.net \
+  -e CPANEL_USERNAME=votre_utilisateur_cpanel \
+  -e CPANEL_API_TOKEN=VOTRE_JETON \
+  -- npx -y cpanel-mcp-fr
+```
+
+Vérifiez avec `claude mcp list`.
+
+**Les autres assistants** lancent le serveur de la même façon (commande `npx -y cpanel-mcp-fr` et les trois variables) ; seul l'emplacement de la configuration change :
+
+| Client | Fichier ou commande | Format |
+|---|---|---|
+| Cursor | `~/.cursor/mcp.json` | même bloc `mcpServers` que Claude Desktop |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` | même bloc `mcpServers` |
+| Gemini CLI | `~/.gemini/settings.json` | même bloc `mcpServers` |
+| LM Studio | *Programme › Modifier mcp.json* | même bloc `mcpServers` |
+| GitHub Copilot (VS Code) | `.vscode/mcp.json`, ou *MCP: Open User Configuration* | clé `"servers"` au lieu de `"mcpServers"`, avec `"type": "stdio"` |
+| Codex CLI (OpenAI) | `~/.codex/config.toml` | voir ci-dessous |
+
+Codex CLI :
+
+```toml
+[mcp_servers.cpanel]
+command = "npx"
+args = ["-y", "cpanel-mcp-fr"]
+env = { CPANEL_HOST = "votreserveur.o2switch.net", CPANEL_USERNAME = "votre_utilisateur_cpanel", CPANEL_API_TOKEN = "VOTRE_JETON" }
+```
+
+Les assistants qui fonctionnent dans un navigateur (claude.ai, ChatGPT, Copilot Studio, Le Chat…) ne peuvent pas lancer un programme sur votre ordinateur : ils utilisent le [mode distant](#installer-sur-un-serveur-mode-distant).
+
+**Windows** : si le client indique que `npx` est introuvable, utilisez `"command": "npx.cmd"`, ou `"command": "cmd"` avec `"args": ["/c", "npx", "-y", "cpanel-mcp-fr"]`.
+
+### 5. (Facultatif) Ajouter vos boîtes mail pour les outils de messages
+
+`email_messages_list`, `email_messages_read` et `email_attachments_get` lisent les boîtes en IMAP, ce qui demande le mot de passe de chaque boîte (le jeton cPanel ne permet pas de lire les e-mails). Les mots de passe vont dans un **fichier de paramétrage local**, jamais dans la conversation :
+
+| Système | Emplacement par défaut |
+|---|---|
+| macOS / Linux | `~/.config/cpanel-mcp-fr/config.json` |
+| Windows | `%APPDATA%\cpanel-mcp-fr\config.json` |
+
+Vous pouvez choisir un autre emplacement avec la variable d'environnement `CPANEL_MCP_CONFIG` (chemin complet du fichier). Un exemple complet se trouve dans [`config.example.json`](config.example.json).
+
+```json
+{
+  "mail": {
+    "accounts": [
+      { "address": "contact@exemple.fr", "password": "MOT_DE_PASSE_DE_LA_BOITE" }
+    ]
+  },
+  "files": {
+    "deny": ["dossier-prive"]
+  }
+}
+```
+
+- Le serveur IMAP est trouvé automatiquement via cPanel. Si besoin, ajoutez `"imap_host"` et `"imap_port"` à un compte.
+- Les pièces jointes récupérées avec `email_attachments_get` sont enregistrées dans `~/Downloads/cpanel-mcp-fr/<adresse>/<dossier>-<uid>/` (sans jamais écraser un fichier existant). Changez ce dossier avec `"mail": { "attachments_dir": "…" }` et la taille maximale (25 Mo par défaut) avec `"max_attachment_bytes"`. Le contenu des fichiers n'est jamais lu ni transmis à l'IA.
+- `files.deny` ajoute des motifs de chemin jamais listés ni lus (comme `CPANEL_FILE_DENY`).
+- **Protégez le fichier** : sous macOS/Linux, lancez `chmod 600 ~/.config/cpanel-mcp-fr/config.json` (le serveur vous prévient sinon). Sous Windows, gardez-le dans votre profil utilisateur.
+- Un petit fichier `state.json` est créé à côté pour retenir le dernier message renvoyé par boîte (aucun contenu de message).
+- Redémarrez votre client MCP après avoir modifié le fichier.
+
+### 6. Vérifier que tout fonctionne
+
+Demandez à votre assistant : *« Appelle capabilities_get sur cPanel. »* Vous devez voir :
+
+- `ok: true` et votre domaine principal dans `account` ;
+- la liste des outils avec `available` / `unavailable` et la raison ;
+- `settings_file.found: true` et vos boîtes mail, si vous en avez configuré (les mots de passe ne sont jamais affichés) ;
+- aucun `warnings`.
+
+Essayez ensuite une question simple : *« Lesquels de mes certificats SSL expirent bientôt ? »*
+
+### Dépannage
+
+| Symptôme | Cause probable et solution |
+|---|---|
+| Le client n'affiche aucun outil `cpanel` | Erreur de syntaxe JSON dans le fichier de configuration, ou client pas complètement redémarré. Consultez les journaux MCP du client. |
+| `Missing environment variable(s)` | Il manque `CPANEL_HOST`, `CPANEL_USERNAME` ou `CPANEL_API_TOKEN` dans le bloc `env`. |
+| Seul `capabilities_get` est disponible, *token refused* | Jeton expiré, révoqué ou mal copié, ou mauvais nom d'utilisateur. Créez un nouveau jeton. |
+| *Cannot reach hôte:2083* | Mauvais nom d'hôte, ou port 2083 bloqué par votre réseau ou un pare-feu. Certains hébergeurs limitent aussi l'accès à l'API par adresse IP. |
+| Un outil manque | La fonction est désactivée sur votre compte : `capabilities_get` en donne la raison. |
+| *IMAP login refused* | Mauvais mot de passe de la boîte dans le fichier de paramétrage. |
+| *Folder "Sent" not found* | Sur cPanel, les dossiers s'appellent souvent `INBOX.Sent`, `INBOX.Archive`… Essayez ce nom. |
+| *settings file is readable by other users* | Lancez `chmod 600` sur le fichier de paramétrage. |
+
+## Installer sur un serveur (mode distant)
+
+Par défaut, le serveur tourne sur votre ordinateur (mode local, `stdio`). En **mode distant**, il tourne sur un serveur web (par exemple votre hébergement o2switch) et votre assistant IA s'y connecte par Internet : Claude, ChatGPT, Copilot, Le Chat, Gemini, ou un outil de développement (Claude Code, Codex, Cursor, VS Code…). Le jeton cPanel reste sur le serveur : il ne passe jamais par l'IA.
+
+**Qui peut s'en servir ?** Seulement un client que vous avez approuvé vous-même. Au moment de la connexion, une page vous demande le **mot de passe du propriétaire**, que vous choisissez à l'installation. Sans lui, aucun accès n'est donné, même à quelqu'un qui connaît l'adresse du serveur.
+
+### Ce qui protège votre cPanel
+
+| Protection | Détail |
+|---|---|
+| HTTPS obligatoire | Le serveur refuse de démarrer avec une adresse `http://` (sauf `localhost` pour les tests). |
+| OAuth 2.1 + PKCE | Le protocole d'autorisation prévu par MCP. Claude reçoit un jeton d'accès, jamais votre mot de passe. |
+| Adresses de retour limitées | Un assistant ne peut s'enregistrer que si son adresse de retour fait partie de celles que vous avez autorisées (préréglages `claude`, `chatgpt`, `copilot`…, voir [Utiliser avec d'autres assistants](#utiliser-avec-dautres-assistants)). `http://` n'est jamais accepté hors de votre ordinateur, ni `javascript:`, `data:`, `file:`. |
+| Identification de l'émetteur (RFC 9207) | Chaque réponse d'autorisation porte `iss` : un assistant peut vérifier qu'elle vient bien de votre serveur. |
+| Clés d'accès fixes (facultatif) | Pour les logiciels sans OAuth : une clé par logiciel, nommée, valable 1 à 365 jours, stockée sous forme d'empreinte, révocable seule. |
+| Mot de passe du propriétaire | Stocké sous forme d'empreinte scrypt, jamais en clair. 5 essais faux par adresse IP = 15 minutes de blocage ; 20 essais faux en une heure = page bloquée une heure pour tout le monde. |
+| Jetons courts et surveillés | Jeton d'accès valable 1 heure, jeton de rafraîchissement 30 jours, renouvelé à chaque usage. Un ancien jeton de rafraîchissement présenté à nouveau est traité comme un vol : la connexion est coupée. Les jetons sont stockés sous forme d'empreinte. |
+| Liste d'adresses IP (facultatif) | `/mcp` et `/token` ne répondent qu'aux serveurs d'Anthropic (`160.79.104.0/21`). Un jeton volé ne sert alors à rien ailleurs. |
+| Le serveur se protège lui-même | Son dossier, son fichier de paramétrage et `nodevenv` sont ajoutés à la liste de blocage : les outils `files_*` ne peuvent pas lire le jeton cPanel. |
+| Lecture seule | Comme en mode local, la v1 ne modifie rien. |
+
+**Le piège à connaître :** n'acceptez la page d'autorisation **que si vous venez de cliquer sur « Connecter » dans votre assistant**. Si quelqu'un vous envoie un lien vers cette page et que vous tapez votre mot de passe, c'est son compte d'IA qui obtient l'accès. La page le rappelle et affiche l'adresse où l'accès sera envoyé : vérifiez qu'elle correspond à votre assistant.
+
+### Installation sur o2switch, étape par étape
+
+1. **Créer un sous-domaine** pour le serveur, par exemple `mcp.example.com` (cPanel › Sous-domaines), avec son propre dossier, puis lui installer un certificat (Let's Encrypt).
+2. **Copier le code** dans le Terminal cPanel :
+   ```sh
+   git clone https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr.git ~/cpanel-mcp-fr
+   ```
+3. **Créer l'application Node.js** (cPanel › Setup Node.js App › Create application) :
+   - Node.js version : 20 ou plus récente
+   - Application root : `cpanel-mcp-fr`
+   - Application URL : `mcp.example.com`
+   - Application startup file : `app.cjs`
+
+   N'ajoutez **aucune** variable d'environnement contenant un secret : elles s'affichent dans cette page.
+4. **Installer et compiler** : en haut de la page de l'application, copiez la commande « Enter to the virtual environment » et collez-la dans le Terminal, puis :
+   ```sh
+   cd ~/cpanel-mcp-fr && npm ci && npm run build
+   ```
+5. **Créer un jeton d'API dédié** (Sécurité › Manage API Tokens), par exemple `mcp-serveur`, avec une date d'expiration.
+6. **Régler le mode distant** dans le Terminal (toujours dans l'environnement virtuel) :
+   ```sh
+   node dist/index.js remote-setup
+   ```
+   La commande demande l'adresse publique (`https://mcp.example.com`), le mot de passe du propriétaire (12 caractères minimum, tapé sans affichage, à ne réutiliser nulle part ailleurs), les assistants autorisés (par exemple `claude,chatgpt,copilot,loopback`) et, si seul Claude est choisi, s'il faut limiter aux adresses d'Anthropic.
+7. **Ajouter la connexion cPanel** au fichier de paramétrage `~/.config/cpanel-mcp-fr/config.json` (droits 600), à côté de la section `remote` écrite par la commande :
+   ```json
+   "cpanel": {
+     "host": "votreserveur.o2switch.net",
+     "username": "votre_utilisateur",
+     "api_token": "LE_JETON"
+   }
+   ```
+8. **Redémarrer** l'application (Setup Node.js App › Restart). `https://mcp.example.com/` doit afficher une ligne de texte.
+9. **Ajouter le connecteur dans votre assistant**, avec l'adresse `https://mcp.example.com/mcp` (voir le tableau ci-dessous). La page d'autorisation s'ouvre : vérifiez que l'adresse de retour correspond à votre assistant, tapez le mot de passe du propriétaire et cliquez sur « Autoriser ».
+
+### Utiliser avec d'autres assistants
+
+Adresse à donner à chaque assistant : `https://mcp.example.com/mcp`.
+
+| Assistant | Où ajouter le connecteur | Préréglage à autoriser | Remarque |
+|---|---|---|---|
+| Claude (web, bureau, mobile) | Paramètres › Connecteurs › Ajouter un connecteur personnalisé | `claude` | Enregistrement automatique. |
+| Claude Code | `claude mcp add --transport http cpanel https://mcp.example.com/mcp` | `loopback` | Retour vers un port local. |
+| ChatGPT | Paramètres › Applications / Connecteurs (mode développeur) › Créer | `chatgpt` | Adresse fixe ou propre à chaque connecteur : les deux sont couvertes. |
+| Codex (OpenAI) | `~/.codex/config.toml`, serveur `url = "…/mcp"` | `loopback` | |
+| GitHub Copilot (VS Code) | `.vscode/mcp.json` : `"type": "http"`, `"url": "…/mcp"` | `copilot` ou `vscode`, + `loopback` | |
+| Copilot Studio | Agent › Outils › Ajouter un outil › Nouveau MCP, OAuth 2.0 | `copilot` | « Dynamic discovery » : automatique. « Manual » : créez un client avec `remote-client-create` (voir plus bas). |
+| Mistral Le Chat | Intelligence › Connecteurs › Ajouter un connecteur › Connecteur MCP personnalisé | `mistral` (probable) | Adresse de retour pas encore vérifiée : si l'enregistrement est refusé, le journal l'affiche ; autorisez-la avec `remote-allow`. |
+| Gemini CLI | `~/.gemini/settings.json`, serveur `"httpUrl": "…/mcp"` | `loopback` | |
+| Gemini Enterprise | selon la console Google | `gemini` (probable) | Même remarque que Le Chat. |
+| Cursor | `~/.cursor/mcp.json`, serveur `"url": "…/mcp"` | `cursor` + `loopback` | |
+| Toute autre IA compatible MCP | selon l'outil | son adresse de retour, ou `all` | Voir ci-dessous. |
+
+**Une IA qui n'est pas dans la liste :**
+
+- **Elle sait s'enregistrer seule (OAuth).** Essayez de la connecter. Si c'est refusé, le journal de l'application affiche `registration refused: redirect URI not allowed (…)` avec son adresse de retour exacte. Autorisez-la : `node dist/index.js remote-allow <adresse>`. Si l'adresse change à chaque connecteur, autorisez un préfixe qui se termine par `/*`.
+- **Elle demande un identifiant client et un secret.** Récupérez l'adresse de retour qu'elle affiche, puis :
+  ```sh
+  node dist/index.js remote-client-create copilot-studio https://global.consent.azure-apim.net/redirect/xxxx
+  ```
+  La commande affiche une seule fois l'identifiant, le secret, l'adresse d'autorisation et l'adresse des jetons. Votre mot de passe reste demandé à chaque connexion.
+- **Elle ne connaît pas OAuth, seulement une clé** (scripts, LM Studio, n8n, Open WebUI…) :
+  ```sh
+  node dist/index.js remote-key-create lm-studio --days 90
+  ```
+  La clé n'est affichée qu'une fois, dans le Terminal. Mettez-la dans le logiciel, envoyée comme `Authorization: Bearer <clé>` ou `X-API-Key: <clé>`. Ne la collez jamais dans une conversation avec une IA.
+- **Le préréglage `all`** accepte toute adresse de retour `https://`, locale ou d'application (`cursor://…`). C'est le plus simple, mais seul votre mot de passe arrête alors l'assistant d'un inconnu : lisez bien l'adresse affichée sur la page d'autorisation.
+
+### Gérer les connexions
+
+Dans le Terminal, dans le dossier de l'application :
+
+| Commande | Effet |
+|---|---|
+| `node dist/index.js remote-status` | Liste les connexions approuvées (client, date d'autorisation, dernier usage). |
+| `node dist/index.js remote-revoke` | Coupe toutes les connexions et supprime toutes les clés et tous les clients créés à la main, tout de suite, sans redémarrer. |
+| `node dist/index.js remote-setup` | Change l'adresse, le mot de passe ou les assistants autorisés. Redémarrez ensuite l'application. |
+| `node dist/index.js remote-allow <préréglage ou adresse>` | Autorise un assistant de plus. Redémarrez ensuite l'application. |
+| `node dist/index.js remote-key-create <nom> [--days N]` | Crée une clé d'accès fixe (affichée une seule fois). |
+| `node dist/index.js remote-key-revoke <nom>` | Supprime une clé, tout de suite. |
+| `node dist/index.js remote-client-create <nom> <adresse de retour>` | Crée un client OAuth à la main (identifiant et secret affichés une seule fois). |
+
+Les événements (autorisation donnée ou refusée, mot de passe faux, jeton refusé, adresse IP refusée) sont écrits dans le journal de l'application, sans aucun jeton.
+
+### Réglages du mode distant (section `remote`)
+
+| Clé | Défaut | Description |
+|---|---|---|
+| `public_url` | — | Adresse publique, en `https://`, sans chemin. Le point d'accès MCP est `<public_url>/mcp`. |
+| `owner_password_hash` | — | Écrit par `remote-setup`. Ne pas modifier à la main. |
+| `allowed_redirects` | `["claude"]` | Assistants autorisés : préréglages (`claude`, `chatgpt`, `copilot`, `vscode`, `cursor`, `mistral`, `gemini`, `loopback`, `all`), adresses exactes, ou préfixes terminés par `*`. |
+| `allowed_ips` | `[]` | Plages IPv4 (CIDR) autorisées pour `/mcp`, `/token` et `/register`. La page d'autorisation reste ouverte à votre navigateur. |
+| `access_token_seconds` | `3600` | Durée d'un jeton d'accès. |
+| `refresh_token_seconds` | `2592000` | Durée d'un jeton de rafraîchissement (30 jours). |
+| `trust_proxy` | `1` | Nombre de serveurs mandataires devant l'application (Apache + Passenger = 1). Sert à connaître la vraie adresse IP. |
+| `port`, `listen_host` | `3000`, `127.0.0.1` | Hors Passenger seulement. |
+| `state_file` | `remote-state.json` à côté du fichier de paramétrage | Clients et empreintes des jetons. |
+
+### Dépannage du mode distant
+
+| Symptôme | Cause probable et solution |
+|---|---|
+| L'assistant n'arrive pas à joindre le serveur (« Couldn't reach the MCP server »…) | Application arrêtée, mauvaise adresse, ou certificat absent. Ouvrez `https://votre-sous-domaine/` dans un navigateur. |
+| La page d'autorisation dit « Demande expirée » | Plus de 10 minutes entre l'ouverture et la validation, ou application redémarrée entre-temps. Recommencez depuis Claude. |
+| Journal : `refused … from 127.0.0.1 (not in allowed_ips)` | L'adresse réelle n'est pas transmise par le mandataire. Vérifiez `trust_proxy`, ou videz `allowed_ips`. |
+| Journal : `registration refused: redirect URI not allowed (…)` | L'adresse de retour de cet assistant n'est pas autorisée. Si c'est bien le vôtre : `remote-allow <adresse>`, puis redémarrez. |
+| L'assistant dit que l'émetteur (`iss`) ne correspond pas | `public_url` ne correspond pas à l'adresse réelle du serveur (ex. `www.` en trop ou en moins). |
+
+## Variables d'environnement
+
+| Variable | Obligatoire | Défaut | Description |
+|---|---|---|---|
+| `CPANEL_HOST` | oui | — | Nom d'hôte du serveur cPanel (port facultatif, ex. `hote:2083`) |
+| `CPANEL_USERNAME` | oui | — | Nom d'utilisateur cPanel |
+| `CPANEL_API_TOKEN` | oui | — | Jeton d'API |
+| `CPANEL_PORT` | non | `2083` | Port HTTPS de cPanel |
+| `CPANEL_TIMEOUT_MS` | non | `15000` | Délai maximum par appel |
+| `CPANEL_MCP_CONFIG` | non | voir plus haut | Chemin du fichier de paramétrage local |
+| `CPANEL_FILE_DENY` | non | — | Motifs supplémentaires, séparés par des virgules, jamais listés ni lus (sous-chaîne du chemin, sans tenir compte de la casse) |
+| `CPANEL_MAX_FILE_BYTES` | non | `200000` | Taille maximale d'un fichier lu |
+| `CPANEL_DISABLED_TOOLS` | non | — | Noms d'outils à masquer, séparés par des virgules |
+| `CPANEL_SKIP_DETECTION` | non | — | `1` pour exposer tous les outils sans test |
+
+Motifs bloqués d'office : `.env`, `secret`, `.ssh`, `.gnupg`, `.my.cnf`, `.htpasswd`, `.cpanel`, `wp-config.php`, `id_rsa`, `.pem`, `.key`.
+
+## Fonctionnement de la détection
+
+1. `DomainInfo::list_domains` valide le jeton et donne le domaine principal.
+2. Chaque outil fait un appel de lecture léger (« sonde »). Si cPanel répond que la fonction, le module ou la fonctionnalité n'est pas disponible, l'outil est masqué. Les autres erreurs ne masquent pas l'outil. Les outils de messages n'apparaissent que si au moins une boîte est configurée dans le fichier de paramétrage.
+3. Si le jeton est refusé, seul `capabilities_get` est proposé et explique pourquoi. Si le serveur est injoignable, tous les outils sont proposés et chaque appel signale le problème.
+
+La détection a lieu une fois au démarrage : redémarrez le serveur après un changement de fonctions, de jeton ou du fichier de paramétrage.
+
+## Sécurité
+
+- Le contenu des e-mails n'est pas fiable : un message peut contenir du texte écrit pour manipuler une IA. Les résultats des outils le signalent ; vérifiez ce que l'assistant propose avant d'agir.
+- Les boîtes sont ouvertes avec IMAP `EXAMINE` (lecture seule) : aucun changement d'indicateur, aucun déplacement, aucune suppression.
+- Utilisez un jeton dédié avec une date d'expiration, et révoquez-le quand vous n'utilisez plus le serveur.
+- En mode distant, voir [Ce qui protège votre cPanel](#ce-qui-protège-votre-cpanel).
+
+## Notes par hébergeur
+
+- **o2switch** : les jetons d'API sont disponibles (Sécurité › Manage API Tokens). Certaines fonctions sont personnalisées (pas de bouton AutoSSL ; Let's Encrypt passe par l'outil d'o2switch) ; la détection gère ce qui manque.
+
+Vous avez testé votre hébergeur ? Ouvrez une issue ou une pull request pour ajouter une note.
+
+## Développement
+
+```bash
+npm install
+npm test      # compile puis teste contre un faux cPanel et un faux serveur IMAP (sans réseau)
+```
+
+## Feuille de route
+
+### v2 — écriture, à activer explicitement
+
+Les outils marqués `[v2]` dans l'arbre ci-dessus ne seront proposés que si vous les activez (par exemple `CPANEL_MODE=write`). Les suppressions et les envois demanderont une confirmation explicite, et les mots de passe générés resteront sur votre machine.
+
+Pour l'envoi d'e-mails, tout passe par un brouillon : il est créé, modifié élément par élément (expéditeur, destinataires, objet, texte, signature, pièces jointes), relu avec `email_drafts_get`, puis envoyé avec `email_drafts_send` et `confirm`. Le brouillon reste visible dans le webmail. Les pièces jointes ajoutées depuis l'ordinateur ne peuvent venir que d'un dossier d'envoi dédié (`mail.outbox_dir`), jamais d'un chemin libre : l'IA ne peut pas joindre n'importe quel fichier de votre machine.
+
+Pour SSH, le terminal et les tâches cron, chaque action sensible (autoriser une IP ou une clé, supprimer une clé, exécuter une commande, envoyer une saisie au terminal, créer ou modifier une tâche planifiée) sera confirmée par vous dans votre client MCP, grâce à la demande de confirmation du protocole MCP (*elicitation*) : le serveur affiche l'action exacte et attend votre réponse. Ce n'est pas un paramètre `confirm` que l'IA pourrait remplir elle-même. Si votre client ne sait pas afficher cette demande, ces outils refusent d'agir. Les clés privées restent sur votre ordinateur et ne sont jamais lues par l'IA.
+
+Pour le DNS, chaque modification passera par `DNS::mass_edit_zone` avec le numéro de série actuel de la zone : si la zone a changé entre la lecture et l'écriture, cPanel refuse, ce qui évite d'écraser une autre modification. Le résultat affichera l'enregistrement avant et après.
+
+En mode distant, ces confirmations demandent une session gardée d'une requête à l'autre (la v1 traite chaque requête séparément) : les sessions arriveront avec la v2, et d'ici là les outils d'écriture resteront désactivés en mode distant.
+
+Autres pistes : créer des sous-domaines, bases, utilisateurs MySQL et certificats ; profils d'hébergeurs (o2switch en premier).
+
+## Licence
+
+MIT — projet sans lien avec cPanel, L.L.C. et non approuvé par elle. cPanel® est une marque déposée de cPanel, L.L.C.

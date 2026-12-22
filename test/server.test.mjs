@@ -93,7 +93,7 @@ const ROUTES = {
   "Email/list_pops_with_disk": () => ok([{ email: "contact@example.com", humandiskused: "1 MB", humandiskquota: "1 GB", diskusedpercent: 0, _diskused: 104857600, suspended_login: 0 }]),
   "DNS/parse_zone": () => ok([
     { type: "comment", text_b64: b64("; zone") },
-    { line_index: 3, type: "record", record_type: "A", dname_b64: b64("example.com."), ttl: 14400, data_b64: [b64("109.234.160.1")] },
+    { line_index: 3, type: "record", record_type: "A", dname_b64: b64("example.com."), ttl: 14400, data_b64: [b64("203.0.113.10")] },
     { type: "record", record_type: "TXT", dname_b64: b64("example.com."), ttl: 300, data_b64: [b64("v=spf1 "), b64("-all")] },
   ]),
   "SSL/get_autossl_problems": () => ko("The feature “autossl” is not enabled for this account."),
@@ -206,7 +206,7 @@ test("SSL expiry warnings, DNS decoding, databases, domains", async () => {
   assert.equal(ssl.certificates.find((c) => c.website === "blog.example.com").warning, "expires soon");
   const dns = (await call("dns_zone_get")).json;
   assert.equal(dns.zone, "example.com");
-  assert.deepEqual(dns.records[0], { line: 3, name: "example.com.", type: "A", ttl: 14400, value: "109.234.160.1" });
+  assert.deepEqual(dns.records[0], { line: 3, name: "example.com.", type: "A", ttl: 14400, value: "203.0.113.10" });
   assert.equal(dns.records[1].value, "v=spf1  -all");
   const db = (await call("mysql_databases_list")).json;
   assert.equal(db.databases[0].name, "demo_site");

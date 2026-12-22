@@ -620,17 +620,18 @@ function approvalPage(a: Approval, error?: string): string {
 <option value="0" selected>Cette commande seulement</option>
 <option value="15">Et les autres commandes de cet assistant pendant 15 minutes</option>
 <option value="60">… pendant 1 heure</option><option value="240">… pendant 4 heures</option><option value="1440">… pendant 24 heures</option></select></p>`,
-    connector: `<div class="box warn"><p><strong>Cette commande touche le connecteur lui-même</strong> (son dossier, son paramétrage ou son domaine).
+    write: `<div class="box"><p><strong>Action d'écriture sur ton compte cPanel</strong>, autorisée pour cette fois seulement.${a.undo ? ` Pour l'annuler ensuite : <code>${esc(a.undo)}</code>.` : ""}</p></div>`,
+    connector: `<div class="box warn"><p><strong>Cette ${a.type === "write" ? "action" : "commande"} touche le connecteur lui-même</strong> (son dossier, son paramétrage ou son domaine).
 Elle peut couper l'accès de l'IA ou affaiblir sa sécurité. Autorisation pour cette commande seulement.</p></div>`,
   };
   const left = Math.max(1, Math.round((a.expires - Date.now()) / 60_000));
   return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Autoriser une commande</title><style>${STYLE}pre{white-space:pre-wrap;word-break:break-all;background:#222;color:#eee;padding:.75rem;border-radius:6px}</style></head><body>
-<h1>Autoriser une commande sur ton serveur</h1>
+<title>${a.type === "write" ? "Autoriser une modification" : "Autoriser une commande"}</title><style>${STYLE}pre{white-space:pre-wrap;word-break:break-all;background:#222;color:#eee;padding:.75rem;border-radius:6px}</style></head><body>
+<h1>${a.type === "write" ? "Autoriser une modification de ton compte" : "Autoriser une commande sur ton serveur"}</h1>
 <div class="box">
-<p><strong>${esc(a.clientName)}</strong> demande à lancer :</p>
+<p><strong>${esc(a.clientName)}</strong> demande ${a.type === "write" ? `l'action <code>${esc(a.tool ?? "")}</code>` : "à lancer"} :</p>
 <pre>${esc(a.command)}</pre>
-<p>Dans le dossier : <code>${esc(a.cwd)}</code></p>
+${a.type === "write" ? "" : `<p>Dans le dossier : <code>${esc(a.cwd)}</code></p>`}
 <p>Raison donnée par l'IA (non vérifiée) : ${esc(a.reason)}</p>
 ${a.notes.length ? `<p>À savoir :</p><ul>${a.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
 </div>
@@ -660,11 +661,13 @@ export interface RemoteAppOptions {
   makeServer: () => Promise<{ connect: (t: any) => Promise<void>; close: () => Promise<void> }>;
   /** Terminal approvals (settings terminal.enabled) */
   terminal?: TerminalService;
+  /** Approval requests (terminal and write tools); defaults to the terminal's */
+  approvals?: TerminalService;
   /** Management panel at /admin (settings admin_panel) */
   admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void };
 }
 
-export function createRemoteApp({ rs, state, makeServer, terminal, admin }: RemoteAppOptions) {
+export function createRemoteApp({ rs, state, makeServer, terminal, approvals = terminal, admin }: RemoteAppOptions) {
   if (!rs.publicUrl) throw new Error("remote.public_url is missing. Run: cpanel-mcp-fr remote-setup");
   if (!rs.passwordHash) throw new Error("remote.owner_password_hash is missing. Run: cpanel-mcp-fr remote-setup");
   const base = new URL(rs.publicUrl);
@@ -762,11 +765,11 @@ export function createRemoteApp({ rs, state, makeServer, terminal, admin }: Remo
   }
 
   // Terminal approvals: a page the user opens from the link given by the AI, protected by the owner password.
-  if (terminal) {
+  if (approvals) {
     const idOk = (id: string) => /^[A-Za-z0-9_-]{20,64}$/.test(id);
     app.get("/approve/:id", (req: Request, res: Response) => {
       const id = String(req.params.id);
-      const a = idOk(id) ? terminal.getApproval(id) : undefined;
+      const a = idOk(id) ? approvals.getApproval(id) : undefined;
       if (!a || a.status !== "pending" || a.expires < Date.now()) {
         sendPage(res, 404, messagePage("Demande introuvable", "Cette demande a expiré, a déjà été traitée ou n'existe pas. Redemande à ton assistant."));
         return;
@@ -775,13 +778,13 @@ export function createRemoteApp({ rs, state, makeServer, terminal, admin }: Remo
     });
     app.post("/approve/:id", express.urlencoded({ extended: false, limit: "4kb" }), (req: Request, res: Response) => {
       const id = String(req.params.id);
-      const a = idOk(id) ? terminal.getApproval(id) : undefined;
+      const a = idOk(id) ? approvals.getApproval(id) : undefined;
       if (!a || a.status !== "pending" || a.expires < Date.now()) {
         sendPage(res, 404, messagePage("Demande introuvable", "Cette demande a expiré, a déjà été traitée ou n'existe pas. Redemande à ton assistant."));
         return;
       }
       if (req.body?.action === "deny") {
-        terminal.decide(id, false);
+        approvals.decide(id, false);
         sendPage(res, 200, messagePage("Commande refusée", "Rien n'a été lancé. Tu peux fermer cette page."));
         return;
       }
@@ -792,8 +795,8 @@ export function createRemoteApp({ rs, state, makeServer, terminal, admin }: Remo
         return;
       }
       const minutes = Number(req.body?.grant ?? 0);
-      terminal.decide(id, true, a.kind === "risky" && GRANT_CHOICES.includes(minutes) ? minutes : 0);
-      log(`terminal: command approved by the owner for ${a.clientName}`);
+      approvals.decide(id, true, a.kind === "risky" && GRANT_CHOICES.includes(minutes) ? minutes : 0);
+      log(`approval: approved by the owner for ${a.clientName}`);
       sendPage(res, 200, messagePage("Commande autorisée", "Retourne dans ton assistant et dis-lui de continuer : il lancera exactement la commande affichée. Tu peux fermer cette page."));
     });
   }

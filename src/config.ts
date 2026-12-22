@@ -12,6 +12,8 @@ export interface Config {
   fileDenyPatterns: string[];
   maxFileBytes: number;
   skipDetection: boolean;
+  /** CPANEL_MODE=write: write tools (v2) offered; each action still needs the user's approval */
+  mode: "read" | "write";
 }
 
 // Paths that are never listed or read, whatever the user asks.
@@ -49,6 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     fileDenyPatterns: [...DEFAULT_DENY, ...list(env.CPANEL_FILE_DENY)].map((p) => p.toLowerCase()),
     maxFileBytes: Number(env.CPANEL_MAX_FILE_BYTES ?? 200_000),
     skipDetection: env.CPANEL_SKIP_DETECTION === "1",
+    mode: env.CPANEL_MODE === "write" ? "write" : "read",
   };
 }
 

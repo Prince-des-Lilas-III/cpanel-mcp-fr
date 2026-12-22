@@ -34,6 +34,8 @@ export interface Settings {
   /** What belongs to the connector on the cPanel account, on top of what is found by itself in remote mode.
    *  ask: false = changes to it are always refused, even with the user's confirmation. */
   connectorProtection: { paths: string[]; domains: string[]; tokenNames: string[]; ask: boolean };
+  /** Write tools (v2): off unless "write": { "enabled": true } (or CPANEL_MODE=write) */
+  write: { enabled: boolean };
   /** Management panel at /admin (remote mode), owner password required; "admin_panel": false turns it off */
   adminPanel: boolean;
   /** Terminal (v2, remote mode only): off unless "terminal": { "enabled": true } */
@@ -105,6 +107,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     connectorProtection: { paths: [], domains: [], tokenNames: [], ask: true },
     terminal: { enabled: false, timeoutSeconds: 60, maxOutputKb: 64 },
     adminPanel: true,
+    write: { enabled: false },
     remote: {
       allowedRedirects: ["claude"],
       accessTokenSeconds: 3600,
@@ -166,6 +169,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     s.terminal = { enabled: t.enabled === true, timeoutSeconds: num(t.timeout_seconds, 60, 5, 600), maxOutputKb: num(t.max_output_kb, 64, 4, 512) };
   }
   if (raw?.admin_panel === false) s.adminPanel = false;
+  if (raw?.write?.enabled === true) s.write.enabled = true;
   if (typeof raw?.permission_requests === "boolean") s.permissionRequests = raw.permission_requests;
   {
     const cp = raw?.connector_protection ?? {};

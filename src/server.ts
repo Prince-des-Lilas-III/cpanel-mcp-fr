@@ -1,5 +1,6 @@
 // Builds the MCP server: runs detection, then registers the available tools.
 import { McpServer, RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ChangeHistory, historyPath, registerWriteTools, WRITE_TOOLS, writeEnabled } from "./writes.js";
 import { registerTerminalTools, TERMINAL_TOOLS } from "./terminal.js";
 import { registerPermissions } from "./permissions.js";
 import { randomBytes } from "node:crypto";
@@ -8,7 +9,7 @@ import { CpanelError } from "./cpanel.js";
 import { detect } from "./detection.js";
 import { Context, ToolDef } from "./tools.js";
 
-export const VERSION = "0.26.0";
+export const VERSION = "0.27.0";
 const MAX_OUTPUT = 60_000;
 
 // ---------------------------------------------------------------- pagination of long results
@@ -79,7 +80,7 @@ export async function buildServer(ctx: Context, pre?: Detected) {
       content: [{
         type: "text",
         text: render({
-          server: `cpanel-mcp-fr ${VERSION} (${ctx.terminal ? "read-only tools + terminal with user approval" : "read-only"})`,
+          server: `cpanel-mcp-fr ${VERSION} (${[writeEnabled(ctx) ? "read + write tools, each action approved by the user" : "read-only tools", ctx.terminal ? "terminal with user approval" : ""].filter(Boolean).join(" + ")})`,
           host: ctx.cfg.host,
           settings_file: ctx.settings ? { path: ctx.settings.path, found: ctx.settings.found, mailboxes: ctx.mail?.addresses ?? [], warnings: ctx.settings.warnings } : undefined,
           ...detection,
@@ -136,6 +137,12 @@ export async function buildServer(ctx: Context, pre?: Detected) {
     return handle;
   };
   for (const t of tools) add(t);
+  if (writeEnabled(ctx)) {
+    const available = new Set(ctx.detection.available);
+    const offered = WRITE_TOOLS.filter((w) => available.has(w.requires) && !ctx.cfg.disabledTools.has(w.name));
+    const names = registerWriteTools(server, ctx, offered, new ChangeHistory(historyPath(ctx)));
+    for (const n of names) if (!ctx.detection.available.includes(n)) ctx.detection.available.push(n);
+  }
   if (ctx.terminal) {
     registerTerminalTools(server, ctx, ctx.terminal, ctx.clientName ?? ((id) => id));
     if (!ctx.detection.available.includes("terminal_command_run")) ctx.detection.available.push(...TERMINAL_TOOLS);

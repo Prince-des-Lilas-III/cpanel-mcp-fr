@@ -74,7 +74,7 @@ test("settings: CSRF required, values checked, file saved (mode 600) and connect
   const page = await a.req("/admin/settings");
   assert.match(page.text, /value="claude" checked/);
   const token = a.csrf(page.text);
-  const good = { redirects: "claude", redirects_extra: "", allowed_ips: "", access_minutes: "30", refresh_days: "7", toolsets: "web", pagination_enabled: "on", pagination_ttl: "10", terminal_enabled: "on", terminal_timeout: "90", terminal_output: "64", connector_ask: "on" };
+  const good = { redirects: "claude", redirects_extra: "", allowed_ips: "", access_minutes: "30", refresh_days: "7", toolsets: "web", pagination_enabled: "on", pagination_ttl: "10", terminal_enabled: "on", terminal_timeout: "90", terminal_output: "64", connector_ask: "on", write_enabled: "on" };
   assert.equal((await a.req("/admin/settings", { method: "POST", body: good })).status, 403, "no CSRF token");
   assert.equal((await a.req("/admin/settings", { method: "POST", body: { ...good, csrf: "x".repeat(32) } })).status, 403, "wrong CSRF token");
   const bad = await a.req("/admin/settings", { method: "POST", body: { ...good, csrf: token, access_minutes: "0", allowed_ips: "not-an-ip" } });
@@ -86,6 +86,7 @@ test("settings: CSRF required, values checked, file saved (mode 600) and connect
   assert.equal(saved.remote.access_token_seconds, 1800);
   assert.deepEqual(saved.toolsets, ["web"]);
   assert.deepEqual(saved.terminal, { enabled: true, timeout_seconds: 90, max_output_kb: 64 });
+  assert.deepEqual(saved.write, { enabled: true });
   assert.equal(saved.cpanel.api_token, "SECRETTOKEN", "other settings kept");
   assert.equal(saved.remote.owner_password_hash, "x");
   assert.equal(statSync(a.settingsPath).mode & 0o777, 0o600);

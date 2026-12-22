@@ -3,6 +3,13 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.27.0 — 2026-12-22
+
+### Added
+- Write tools (v2), common base: off by default (`"write": { "enabled": true }`, `CPANEL_MODE=write`, or the panel). Each action approved by the user: confirmation window in local mode (refused without one), owner-password page in remote mode (shared with the terminal; the stored values are applied, once, for the same assistant). Actions touching the connector say so; refused with `connector_protection.ask = false`. Change history `history.log` (mode 600, secrets masked) and `history_changes_list`.
+- First write tool: `cron_email_set` (before / after, how to undo).
+- Panel: write tools on/off.
+
 ## 0.26.0 — 2026-12-22
 
 ### Added

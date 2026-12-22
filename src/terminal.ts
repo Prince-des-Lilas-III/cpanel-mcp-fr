@@ -22,7 +22,7 @@ import type { Context } from "./tools.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-export type Kind = "safe" | "risky" | "connector";
+export type Kind = "safe" | "risky" | "connector" | "write";
 
 export interface Classification {
   kind: Kind;
@@ -44,6 +44,11 @@ export interface Approval {
   status: "pending" | "approved" | "denied" | "used";
   /** Minutes of free use granted with it (risky commands only); 0 = this command only */
   grantMinutes?: number;
+  /** "write" = an action of a write tool (v2): tool name, arguments stored when asked, what it does */
+  type?: "terminal" | "write";
+  tool?: string;
+  args?: Record<string, unknown>;
+  undo?: string;
 }
 
 interface TerminalState {

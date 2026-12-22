@@ -18,6 +18,8 @@ export interface Context {
   client: CpanelClient;
   /** What belongs to the connector on the account (connector.ts), computed once */
   footprint?: import("./connector.js").Footprint;
+  /** Approval requests on the connector's page (remote mode, terminal or write tools) */
+  approvals?: import("./terminal.js").TerminalService;
   /** Terminal (remote mode, settings terminal.enabled) */
   terminal?: import("./terminal.js").TerminalService;
   /** Name of an OAuth client, for messages (remote mode) */
@@ -58,7 +60,7 @@ const daysLeft = (ts?: number | string) => {
   return t ? Math.floor((t * 1000 - Date.now()) / 86_400_000) : null;
 };
 const b64 = (s?: string) => (s ? Buffer.from(s, "base64").toString("utf8") : s);
-const asList = (d: any): any[] => (Array.isArray(d) ? d : d && typeof d === "object" ? Object.values(d) : []);
+export const asList = (d: any): any[] => (Array.isArray(d) ? d : d && typeof d === "object" ? Object.values(d) : []);
 
 function summariseFilter(f: any) {
   const rules = asList(f.rules).map((r: any) => `${r.part ?? "?"} ${r.match ?? "?"} "${r.val ?? ""}"${r.opt ? ` ${r.opt}` : ""}`);

@@ -284,6 +284,7 @@ export function applySettingsForm(raw: any, body: any): string[] {
   else delete raw.toolsets;
   raw.terminal = { ...(raw.terminal ?? {}), enabled: body.terminal_enabled === "on", timeout_seconds: tTimeout, max_output_kb: tOut };
   raw.connector_protection = { ...(raw.connector_protection ?? {}), ask: body.connector_ask === "on" };
+  raw.write = { ...(raw.write ?? {}), enabled: body.write_enabled === "on" };
   raw.pagination = { ...(raw.pagination ?? {}), enabled: body.pagination_enabled === "on", ttl_minutes: pgTtl };
   return [];
 }
@@ -358,6 +359,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
 <div class="box"><p>Version installée : <strong>${esc(o.version)}</strong> · Node.js ${esc(process.version)} · en marche depuis ${Math.round(process.uptime() / 60)} min</p>
 <p>Assistants autorisés : ${esc((raw.remote?.allowed_redirects ?? ["claude"]).join(", "))}</p>
 <p>Profil d'outils : ${esc(raw.toolsets?.join(", ") ?? "tous les outils")}</p>
+<p>Outils d'écriture : ${raw.write?.enabled ? "activés" : "désactivés"}</p>
 <p>Terminal : ${raw.terminal?.enabled ? "activé" : "désactivé"}${t ? ` · durées en cours : ${t.grants.filter((g) => g.until > Date.now()).length} · lecture sans risque : ${t.safeApproved ? "accordée" : "demandée la 1re fois"}` : ""}</p>
 <p>Connexions : ${c.oauth.length} assistant(s), ${c.keys.length} clé(s) fixe(s)</p>
 ${job ? `<p>Dernière mise à jour : ${esc(job.state === "done" ? "réussie" : job.state === "failed" ? "échouée (version précédente remise)" : "en cours")} (${esc(job.started)})</p>` : ""}</div>
@@ -392,6 +394,8 @@ ${PRESET_NAMES.map((p) => `<label><input type="checkbox" name="redirects" value=
 ${Object.keys(TOOLSET_PRESETS).map((p) => `<label><input type="checkbox" name="toolsets" value="${p}"${chk(ts.includes(p))}> ${p}</label>`).join("")}
 <label><input type="checkbox" name="pagination_enabled"${chk(raw.pagination?.enabled !== false)}> Couper les longs résultats en pages</label>
 <label>Conservation des pages (minutes) <input type="number" name="pagination_ttl" min="1" max="60" value="${raw.pagination?.ttl_minutes ?? 10}"></label></fieldset>
+<fieldset><legend>Outils d'écriture (v2)</legend>
+<label><input type="checkbox" name="write_enabled"${chk(raw.write?.enabled === true)}> Proposer les outils qui modifient le compte (chaque action demande ton accord sur une page protégée par ton mot de passe ; tout est noté dans l'historique)</label></fieldset>
 <fieldset><legend>Terminal</legend>
 <label><input type="checkbox" name="terminal_enabled"${chk(raw.terminal?.enabled === true)}> Activer le terminal (chaque commande demande ton accord sur une page protégée par ton mot de passe)</label>
 <label>Délai maximal d'une commande (secondes) <input type="number" name="terminal_timeout" min="5" max="600" value="${raw.terminal?.timeout_seconds ?? 60}"></label>

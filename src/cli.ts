@@ -5,6 +5,7 @@
 //   cpanel-mcp-fr remote-revoke   disconnect every client (they must be approved again)
 import { appRoot as connectorAppRoot } from "./connector.js";
 import { TerminalService } from "./terminal.js";
+import { writeEnabled } from "./writes.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,16 +57,21 @@ export async function runRemote() {
 
   const state = new RemoteState(settings.remote.statePath);
   ctx.clientName = (id) => state.clientName(id);
-  if (settings.terminal.enabled) {
+  if (settings.terminal.enabled || writeEnabled(ctx)) {
     if (!settings.remote.publicUrl) throw new Error("remote.public_url is missing. Run: cpanel-mcp-fr remote-setup");
-    ctx.terminal = new TerminalService(ctx, settings.remote.publicUrl, dirname(settings.remote.statePath));
-    say(`terminal enabled: every command needs the owner's approval on ${settings.remote.publicUrl}/approve/…`);
+    ctx.approvals = new TerminalService(ctx, settings.remote.publicUrl, dirname(settings.remote.statePath));
+    if (settings.terminal.enabled) {
+      ctx.terminal = ctx.approvals;
+      say(`terminal enabled: every command needs the owner's approval on ${settings.remote.publicUrl}/approve/…`);
+    }
+    if (writeEnabled(ctx)) say(`write tools enabled: every action needs the owner's approval on ${settings.remote.publicUrl}/approve/…`);
   }
   const { app, resource } = createRemoteApp({
     rs: settings.remote,
     state,
     makeServer,
     terminal: ctx.terminal,
+    approvals: ctx.approvals,
     admin: settings.adminPanel ? { settingsPath: settings.path, appRoot: connectorAppRoot(), version: VERSION } : undefined,
   });
   if (settings.adminPanel) say(`management panel: ${settings.remote.publicUrl}/admin (owner password)`);

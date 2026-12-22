@@ -163,7 +163,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   │   └── cron_jobs_delete ......... [v2] job_key: deletes a scheduled task. Confirmed by the user in their client
 │   └── email
 │       ├── cron_email_get ........... address receiving the output of scheduled tasks (cPanel API 2)
-│       └── cron_email_set ........... [v2] email: changes that address (empty = no email)
+│       └── cron_email_set ........... [v2] email: changes that address (empty = no email); shows before / after and how to undo; each action approved by the user (confirmation window locally, owner-password page in remote mode). Done (0.27.0)
 ├── git
 │   ├── git_repositories_list ........ Git™ Version Control repositories and deployments
 │   ├── git_repositories_create ...... [v2] clone_url, path, name: clones a remote repository into a folder, or creates an empty one
@@ -404,7 +404,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── monitoring_disk_get .......... warn_percent: disk usage against a threshold, and what takes the most space
 │   └── monitoring_errors_get ........ domains, max_lines: recent errors per site: count by type, most frequent messages, 24 h trend
 ├── history                       (written by v2 actions, without secrets)
-│   └── history_changes_list ......... [v2] since, tool: actions done by the MCP server: date, tool, target, result, who confirmed; never passwords or tokens
+│   └── history_changes_list ......... [v2] since, tool: write actions: asked, approved, refused, done or failed; date, tool, what changes, how to undo, assistant; passwords and tokens never recorded (history.log, mode 600). Done (0.27.0)
 ├── output
 │   └── output_page_get .............. cursor: next page of a result too long for one answer (60,000 characters per page); pages kept 10 minutes in memory, for the client that asked, never on disk
 ├── permissions                   (the AI asks, only the user accepts (confirmation window of the client); offered only when a profile hides tools; off with "permission_requests": false)
@@ -807,6 +807,17 @@ When a profile hides tools, the AI can ask for more with `permissions_request`. 
 - Turn requests off with `"permission_requests": false` in the settings file: `permissions_request` disappears, `permissions_list` and `permissions_revoke` stay.
 - Not offered without a profile (nothing to unlock), nor in remote mode for now.
 - Write tools (v2) will use the same request; each sensitive action will still keep its own confirmation.
+
+### Write tools (v2, off by default)
+
+Tools that change the account are only offered with `"write": { "enabled": true }` in the settings file (or `CPANEL_MODE=write`, or the box in the management panel). Even then, **you approve every action**, never a parameter the AI fills in:
+
+- **local mode**: your client's confirmation window, with what changes (before / after) and how to undo it; a client that cannot show it gets a refusal;
+- **remote mode**: the same page as for the terminal, protected by the owner password; the AI calls again with the approval id, and **the values shown on the page** are the ones applied, not others.
+
+An action touching the connector itself says so in the same confirmation (and stays refused with `connector_protection.ask = false`). Every action — asked, approved, refused, done or failed — is written to `history.log` (mode 600, no password or token); `history_changes_list` shows it.
+
+First tool: `cron_email_set`. The others come in small groups, in the order of the planning document.
 
 ### Management panel
 

@@ -806,6 +806,17 @@ Quand un profil masque des outils, l'IA peut en demander d'autres avec `permissi
 - Pas proposé sans profil (rien à débloquer), ni en mode distant pour l'instant.
 - Les outils d'écriture (v2) utiliseront la même demande ; chaque action sensible gardera en plus sa propre confirmation.
 
+### Outils d'écriture (v2, désactivés par défaut)
+
+Les outils qui modifient le compte ne sont proposés qu'avec `"write": { "enabled": true }` dans le fichier de paramétrage (ou `CPANEL_MODE=write`, ou la case du panneau de gestion). Même activés, **chaque action est autorisée par vous**, jamais par un paramètre que l'IA remplit :
+
+- **mode local** : fenêtre de confirmation de votre client, avec ce qui change (avant / après) et comment annuler ; un client qui ne sait pas l'afficher reçoit un refus ;
+- **mode distant** : la même page que pour le terminal, protégée par le mot de passe du propriétaire ; l'IA relance avec l'identifiant de l'autorisation, et ce sont **les valeurs affichées sur la page** qui sont appliquées, pas d'autres.
+
+Une action qui touche le connecteur lui-même le signale dans la même confirmation (et reste refusée avec `connector_protection.ask = false`). Chaque action — demandée, autorisée, refusée, faite ou échouée — est notée dans `history.log` (droits 600, sans mot de passe ni jeton) ; `history_changes_list` l'affiche.
+
+Premier outil : `cron_email_set`. Les autres arrivent par petits groupes, dans l'ordre du document de planification.
+
 ### Panneau de gestion
 
 En mode distant, le connecteur a un panneau à l'adresse `https://mcp.example.com/admin`. **Rien n'y est visible sans le mot de passe du propriétaire** : sans session, chaque page n'affiche que la demande de mot de passe (mêmes limites d'essais que la page d'autorisation). La session dure 30 minutes (cookie `HttpOnly`, `Secure`, `SameSite=Strict`), chaque formulaire porte un jeton anti-falsification, et la page ne contient aucun script.

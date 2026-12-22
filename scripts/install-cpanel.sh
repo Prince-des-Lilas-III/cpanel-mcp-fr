@@ -15,7 +15,8 @@
 #
 # Options: --dir <folder> (subdomain folder), --node <major> (Node.js version), --yes (no confirmation)
 set -euo pipefail
-umask 077
+# Normal rights for web folders (Apache must enter the subdomain folder); secrets get 600/700 explicitly below.
+umask 022
 
 APP_ROOT_NAME="cpanel-mcp-fr"
 APP_ROOT="$HOME/$APP_ROOT_NAME"
@@ -120,6 +121,10 @@ else
   out="$(uapi_json SubDomain addsubdomain domain="$SUB" rootdomain="$ROOT" dir="$DIR")"
   printf '%s' "$out" | uapi_ok || die "Subdomain not created: $(printf '%s' "$out" | uapi_err)"
   ok "$DOMAIN created (~/$DIR)"
+fi
+# The web server must be able to enter the folder (a folder made with umask 077 gives Let's Encrypt a 403).
+if [ -d "$HOME/$DIR" ] && [ "$(stat -c %a "$HOME/$DIR")" != 755 ]; then
+  chmod 755 "$HOME/$DIR" && ok "rights of ~/$DIR set to 755"
 fi
 
 # ---------------------------------------------------------------- 2. certificate

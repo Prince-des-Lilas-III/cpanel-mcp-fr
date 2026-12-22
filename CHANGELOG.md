@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.24.2 — 2026-12-22
+
+### Fixed
+- `install-cpanel.sh` created the subdomain folder with rights 700 (umask 077), so the web server answered 403 and Let's Encrypt could not validate the domain. The script now uses umask 022 (secrets keep 600/700) and sets the folder back to 755 when run again.
+
 ## 0.24.1 — 2026-12-22
 
 ### Fixed

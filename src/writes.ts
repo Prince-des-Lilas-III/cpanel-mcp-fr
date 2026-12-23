@@ -17,6 +17,13 @@ import { connectorConflicts, type ConnectorTarget } from "./connector.js";
 import { asList, type Context } from "./tools.js";
 import { listOutbox } from "./outbox.js";
 import { scrub } from "./secrets.js";
+import { homeDir, inWorkspace, workspaceOf } from "./workspace.js";
+
+/** Paths of an action that are outside the connection's workspace (relative paths start from the home folder). */
+export function outsideTargets(ctx: Context, target?: ConnectorTarget): string[] {
+  const home = homeDir(ctx);
+  return (target?.paths ?? []).map((p) => (p.startsWith("/") ? p : `${home}/${p.replace(/^~\//, "")}`)).filter((p) => !inWorkspace(ctx, p));
+}
 
 export interface WritePreview {
   /** One sentence: what will change */
@@ -115,6 +122,11 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
             how = "approved on the connector's page";
           } else {
             preview = await t.preview(ctx, args);
+            const outside = outsideTargets(ctx, preview.target);
+            if (outside.length) {
+              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "refused", why: "outside the workspace", client: who(client) });
+              return text(`Refused: outside your workspace (${workspaceOf(ctx)}): ${outside.join(", ")}.`, true);
+            }
             const conflicts = preview.target ? await connectorConflicts(ctx, preview.target) : [];
             if (conflicts.length && ctx.settings?.connectorProtection.ask === false) {
               history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "refused", why: "touches the connector (ask = false)", client: who(client) });
@@ -197,6 +209,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
         try {
           const preview = await t.preview(ctx, parsed.data);
           const conflicts = preview.target ? await connectorConflicts(ctx, preview.target) : [];
+          const outside = outsideTargets(ctx, preview.target);
           const last = history.list(200, tool).find((e: any) => e.outcome === "done");
           return text(JSON.stringify({
             changes_nothing: true,
@@ -205,7 +218,8 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
             before_after: preview.details ?? [],
             undo: preview.undo ?? "no automatic undo for this action",
             touches_connector: conflicts,
-            would_be: conflicts.length && ctx.settings?.connectorProtection.ask === false
+            outside_workspace: outside,
+            would_be: outside.length ? `refused (outside your workspace ${workspaceOf(ctx)})` : conflicts.length && ctx.settings?.connectorProtection.ask === false
               ? "refused (touches the connector, connector_protection.ask = false)"
               : ctx.remoteMode ? "approved by the user on a page of the connector" : "approved by the user in a confirmation window",
             last_done: last ? { time: last.time, summary: last.summary, undo: last.undo } : null,

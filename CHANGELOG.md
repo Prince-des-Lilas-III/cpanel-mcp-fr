@@ -3,6 +3,18 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.29.0 — 2026-12-23
+
+### Added
+- Settings, rights and workspace of each connection (`"connections": { "<client id>": { label, workspace, toolsets, disabled_tools, write, terminal, terminal_timeout_seconds, pagination } }`), in the settings file or in the panel (Connections › Settings, "Revenir aux réglages généraux" to drop them). Remote mode builds each request's server for the calling connection (OAuth client, or `key:<name>` for a fixed key).
+- Workspace (general `"workspace"`, or per connection): folder where the AI may see and change files. Relative paths start there; every cPanel call naming a file or folder (Fileman, DirectoryIndexes, DirectoryPrivacy, Restore) is refused outside it; write actions outside it are refused before asking (also shown by `diagnostics_impact_get`); the terminal runs there and asks every time for a command that may leave it (new kind "outside", never covered by a duration). A wrong value gives an empty workspace, never a wider one.
+- `workspace_info_get`: absolute path of the workspace, path from the home folder, rights of the connection.
+- Panel › Settings: general workspace field.
+
+### Changed
+- Terminal: "commands without risk" approved once count for that connection only (the old shared approval is kept until withdrawn).
+- Panel › Connections: name chosen for each connection, link to its settings, per-connection "without risk" approvals.
+
 ## 0.28.0 — 2026-12-23
 
 End of the v2 base (planning document), before the first group of write tools.

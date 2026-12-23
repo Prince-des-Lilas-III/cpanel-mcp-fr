@@ -18,7 +18,8 @@ Les outils sont nommés `branche_fonction` ou `branche_sousbranche_fonction`.
 ```
 cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à activer explicitement) · [idée] = à vérifier
 ├── capabilities
-│   └── capabilities_get ............. Outils détectés, outils indisponibles et pourquoi, fonctions cPanel activées, état du fichier de paramétrage
+│   ├── capabilities_get ............. Outils détectés, outils indisponibles et pourquoi, fonctions cPanel activées, état du fichier de paramétrage
+│   └── workspace_info_get ........... Chemin absolu de l'espace de travail de cette connexion (dossier où elle peut voir et modifier des fichiers), chemin depuis le dossier personnel, ses droits (profil, écriture, terminal). Fait (0.29.0)
 ├── account
 │   ├── account_overview_get ......... Tout pour s'orienter en un appel : compte, disque, chaque site (dossier, type, version PHP, SSL), applications Node.js, bases, outils disponibles ou non. Point de départ conseillé
 │   ├── account_info_get ............. Infos du compte, quota disque, utilisation des ressources
@@ -858,6 +859,22 @@ Socle commun des prochains outils (0.28.0) :
 La page d'autorisation des assistants, les pages de confirmation (terminal, écritures) et le panneau de gestion demandent tous deux champs : **Utilisateur** et **Mot de passe**. L'utilisateur est par défaut l'adresse du connecteur (par exemple `mcp.example.com`) ; il se change dans le panneau (Réglages › Accès) ou avec `"remote": { "owner_username": "…" }`. Le mot de passe est celui du propriétaire, choisi avec `remote-setup` — jamais celui de l'hébergement. Un mauvais utilisateur compte comme un mauvais mot de passe pour le blocage après plusieurs essais. Les deux champs sont reconnus par les gestionnaires de mots de passe.
 
 Les pages reprennent une charte sobre (barre latérale bleu nuit, fond crème, boutons orange), sans logo ni nom de produit, et rappellent en bas de page de ne jamais y taper le mot de passe de l'hébergement.
+
+### Réglages, droits et espace de travail de chaque connexion
+
+Chaque assistant connecté (et chaque clé fixe) peut avoir **ses propres réglages**, dans le panneau (Connexions › Réglages) ou dans le fichier de paramétrage sous `"connections": { "<id du client>": { … } }`. Une valeur absente reprend le réglage général.
+
+- **Paramètres** : nom affiché, découpage en pages, durée maximale d'une commande du terminal.
+- **Droits** : profils d'outils (choisis parmi ceux que propose le connecteur), outils jamais proposés, outils d'écriture oui/non, terminal oui/non. Chaque action et chaque commande restent soumises à ton accord. Les « commandes sans risque » approuvées une fois ne valent plus que pour cette connexion.
+- **Espace de travail** : le dossier où l'assistant peut **voir et modifier** des fichiers (réglage général `"workspace"`, ou un par connexion). Les chemins relatifs partent de là ; tout appel cPanel qui vise un fichier ou un dossier (outils de fichiers, protection et index des dossiers, sauvegardes) est refusé en dehors, quel que soit l'outil ; une action d'écriture en dehors est refusée avant même la demande ; le terminal y travaille et redemande **à chaque fois** une commande qui peut en sortir (`..`, `~`, chemin absolu, `cd`, variables), jamais couverte par une durée. Une valeur erronée n'élargit jamais l'accès : rien n'est accessible tant qu'elle n'est pas corrigée. Les outils qui concernent tout le compte (domaines, DNS, e-mails…) suivent les droits, pas l'espace de travail. Le garde-fou du terminal n'est pas un bac à sable : un script lancé depuis l'espace de travail peut aller ailleurs, d'où l'accord demandé pour chaque commande.
+- **`workspace_info_get`** : l'assistant lit le **chemin absolu** de son espace de travail, son chemin depuis le dossier personnel et ses droits.
+
+```json
+"workspace": "public_html",
+"connections": {
+  "<id du client affiché dans le panneau>": { "label": "Claude (boutique)", "workspace": "public_html/boutique", "toolsets": ["web"], "write": true, "terminal": false }
+}
+```
 
 ### Panneau de gestion
 

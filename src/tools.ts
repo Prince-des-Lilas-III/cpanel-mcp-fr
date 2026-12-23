@@ -1,5 +1,6 @@
 // Read-only tool catalogue. Each tool declares a "probe" used at startup to check
 // that the underlying cPanel feature is available on this account.
+import { absFromWorkspace, inWorkspace, outsideError } from "./workspace.js";
 import { z, ZodRawShape } from "zod";
 import { createHash } from "node:crypto";
 import { CpanelClient, CpanelError } from "./cpanel.js";
@@ -24,6 +25,12 @@ export interface Context {
   terminal?: import("./terminal.js").TerminalService;
   /** Name of an OAuth client, for messages (remote mode) */
   clientName?: (id: string) => string;
+  /** The connection this server answers (its own settings, see workspace.ts) */
+  connection?: import("./workspace.js").Connection;
+  /** Absolute folder where this connection may see and change files (unset = the home folder) */
+  workspace?: string;
+  /** Why the workspace setting was refused (then nothing is reachable) */
+  workspaceError?: string;
   cfg: Config;
   /** Filled by detection: main domain and home directory of the account */
   mainDomain?: string;
@@ -167,22 +174,14 @@ async function readErrorLog(ctx: Context, log: "error" | "suexec", { domain, max
   return { domain: d, log: log === "error" ? "web server error log" : "suEXEC log", returned: Math.min(entries.length, max_lines), entries: entries.slice(0, max_lines) };
 }
 
-/** Resolve a user path against the home directory and refuse anything outside or denied. */
+/** Resolve a user path (relative paths start from the workspace) and refuse anything outside it or denied. */
 function resolvePath(ctx: Context, input: string): string {
   const home = (ctx.home ?? `/home/${ctx.cfg.username}`).replace(/\/$/, "");
-  let p = (input ?? "").trim() || home;
-  if (!p.startsWith("/")) p = `${home}/${p}`;
-  // normalise "." and ".."
-  const parts: string[] = [];
-  for (const seg of p.split("/")) {
-    if (!seg || seg === ".") continue;
-    if (seg === "..") parts.pop();
-    else parts.push(seg);
-  }
-  const abs = "/" + parts.join("/");
+  const abs = absFromWorkspace(ctx, input);
   if (abs !== home && !abs.startsWith(home + "/")) {
     throw new CpanelError(`Path outside the account's home directory: ${input}`, "api");
   }
+  if (!inWorkspace(ctx, abs)) throw outsideError(ctx, input || abs);
   const hit = isDenied(abs, ctx.cfg.fileDenyPatterns);
   if (hit) throw new CpanelError(`Access to this path is blocked by the deny list (matches "${hit}").`, "api");
   return abs;

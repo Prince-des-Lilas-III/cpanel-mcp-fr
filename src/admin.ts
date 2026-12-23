@@ -28,10 +28,12 @@ export interface AdminOptions {
   connections: () => { oauth: any[]; keys: any[]; manual_clients: any[] };
   revokeConnection: (idPrefix: string) => boolean;
   revokeKey: (name: string) => boolean;
-  terminal?: { load(): { safeApproved: boolean; grants: { clientId: string; until: number }[] }; revoke(): unknown };
+  terminal?: { load(): { safeApproved: boolean; safeFor: string[]; grants: { clientId: string; until: number }[] }; revoke(): unknown };
   clientName: (id: string) => string;
   /** Restart the connector (default: Passenger tmp/restart.txt) */
   restart?: () => void;
+  /** Home folder of the managed account, to check workspaces */
+  home?: () => string;
 }
 
 const COOKIE = "cpmcp_admin";
@@ -254,8 +256,53 @@ function int(v: unknown, lo: number, hi: number, label: string, errors: string[]
   return n;
 }
 
+/** Checks a workspace typed in the panel: empty, or a folder inside the home folder, without "..". */
+export function workspaceProblem(v: string, home?: string): string | undefined {
+  const w = v.trim();
+  if (!w) return undefined;
+  if (w.length > 300 || /[\x00-\x1f]/.test(w)) return "Espace de travail : 300 caractères au plus, sur une ligne.";
+  if (w.split("/").includes("..")) return "Espace de travail : « .. » n'est pas accepté.";
+  if (w.startsWith("/") && home && w.replace(/\/+$/, "") !== home && !w.startsWith(home + "/")) return `Espace de travail : il doit être dans ton dossier personnel (${home}).`;
+  return undefined;
+}
+
+export const CONNECTION_ID_RE = /^[A-Za-z0-9_:.@-]{1,120}$/;
+const TRI = (v: unknown): boolean | undefined => (v === "on" ? true : v === "off" ? false : undefined);
+
+/** Applies the form of one connection to the raw settings; returns errors (nothing written when there are some). */
+export function applyConnectionForm(raw: any, id: string, body: any, home?: string): string[] {
+  const errors: string[] = [];
+  if (!CONNECTION_ID_RE.test(id)) return ["Connexion inconnue."];
+  if (body.reset === "1") {
+    if (raw.connections) delete raw.connections[id];
+    if (raw.connections && !Object.keys(raw.connections).length) delete raw.connections;
+    return [];
+  }
+  const label = String(body.label ?? "").trim();
+  if (label.length > 80) errors.push("Nom : 80 caractères au plus.");
+  const ws = String(body.workspace ?? "").trim();
+  const wp = workspaceProblem(ws, home);
+  if (wp) errors.push(wp);
+  const disabled = lines(body.disabled_tools);
+  for (const d of disabled) if (!/^[a-z0-9_]{3,80}$/.test(d)) errors.push(`Nom d'outil invalide : ${d}`);
+  const toolsets = list(body.toolsets).filter((x) => TOOLSET_PRESETS[x]);
+  let timeout: number | undefined;
+  if (String(body.terminal_timeout ?? "").trim()) timeout = int(body.terminal_timeout, 5, 600, "Délai du terminal (secondes)", errors);
+  if (errors.length) return errors;
+  const c: any = {};
+  if (label) c.label = label;
+  if (ws) c.workspace = ws.replace(/\/+$/, "");
+  if (toolsets.length) c.toolsets = toolsets;
+  if (disabled.length) c.disabled_tools = disabled;
+  for (const k of ["write", "terminal", "pagination"]) { const v = TRI(body[k]); if (v !== undefined) c[k] = v; }
+  if (timeout !== undefined) c.terminal_timeout_seconds = timeout;
+  raw.connections = raw.connections && typeof raw.connections === "object" ? raw.connections : {};
+  raw.connections[id] = c;
+  return [];
+}
+
 /** Applies the form to the raw settings; returns errors (nothing written when there are some). */
-export function applySettingsForm(raw: any, body: any): string[] {
+export function applySettingsForm(raw: any, body: any, home?: string): string[] {
   const errors: string[] = [];
   const redirects = list(body.redirects).filter((x) => PRESET_NAMES.includes(x));
   const extra = lines(body.redirects_extra);
@@ -270,7 +317,12 @@ export function applySettingsForm(raw: any, body: any): string[] {
   const tTimeout = int(body.terminal_timeout, 5, 600, "Délai du terminal (secondes)", errors);
   const tOut = int(body.terminal_output, 4, 512, "Sortie du terminal (Ko)", errors);
   const pgTtl = int(body.pagination_ttl, 1, 60, "Conservation des pages (minutes)", errors);
+  const wsProblem = workspaceProblem(String(body.workspace ?? ""), home);
+  if (wsProblem) errors.push(wsProblem);
   if (errors.length) return errors;
+  const ws = String(body.workspace ?? "").trim().replace(/\/+$/, "");
+  if (ws) raw.workspace = ws;
+  else delete raw.workspace;
   raw.remote = raw.remote ?? {};
   raw.remote.allowed_redirects = [...redirects, ...extra];
   delete raw.remote.allowed_redirect_uris;
@@ -367,7 +419,7 @@ ${credentials(username)}
 <dt>Assistants autorisés</dt><dd>${esc((raw.remote?.allowed_redirects ?? ["claude"]).join(", "))}</dd>
 <dt>Profil d'outils</dt><dd>${esc(raw.toolsets?.join(", ") ?? "tous les outils")}</dd>
 <dt>Outils d'écriture</dt><dd>${raw.write?.enabled ? "activés" : "désactivés"}</dd>
-<dt>Terminal</dt><dd>${raw.terminal?.enabled ? "activé" : "désactivé"}${t ? ` · durées en cours : ${t.grants.filter((g) => g.until > Date.now()).length} · lecture sans risque : ${t.safeApproved ? "accordée" : "demandée la 1re fois"}` : ""}</dd>
+<dt>Terminal</dt><dd>${raw.terminal?.enabled ? "activé" : "désactivé"}${t ? ` · durées en cours : ${t.grants.filter((g) => g.until > Date.now()).length} · lecture sans risque : ${t.safeApproved ? "accordée à tous" : t.safeFor.length ? `accordée à ${t.safeFor.length} connexion(s)` : "demandée la 1re fois"}` : ""}</dd>
 <dt>Connexions</dt><dd>${c.oauth.length} assistant(s), ${c.keys.length} clé(s) fixe(s)</dd>
 ${job ? `<dt>Dernière mise à jour</dt><dd>${esc(job.state === "done" ? "réussie" : job.state === "failed" ? "échouée (version précédente remise)" : "en cours")} (${esc(job.started)})</dd>` : ""}
 </dl></div></div>
@@ -404,6 +456,9 @@ ${PRESET_NAMES.map((p) => `<label class="check"><input type="checkbox" name="red
 ${Object.keys(TOOLSET_PRESETS).map((p) => `<label class="check"><input type="checkbox" name="toolsets" value="${p}"${chk(ts.includes(p))}> ${p}</label>`).join("")}
 <label class="check"><input type="checkbox" name="pagination_enabled"${chk(raw.pagination?.enabled !== false)}> Couper les longs résultats en pages</label>
 <label>Conservation des pages (minutes) <input type="number" name="pagination_ttl" min="1" max="60" value="${raw.pagination?.ttl_minutes ?? 10}"></label></fieldset>
+<fieldset><legend>Espace de travail</legend>
+<label for="ws">Dossier où l'IA peut voir et modifier des fichiers</label><input id="ws" type="text" name="workspace" value="${esc(raw.workspace ?? "")}" placeholder="vide = tout ton dossier personnel" autocomplete="off">
+<p class="muted">Relatif à ton dossier personnel (ex. <code>public_html/monsite</code>) ou chemin absolu à l'intérieur. Chaque connexion peut avoir le sien (Connexions › Réglages). L'IA connaît son chemin absolu (outil <code>workspace_info_get</code>).</p></fieldset>
 <fieldset><legend>Outils d'écriture (v2)</legend>
 <label class="check"><input type="checkbox" name="write_enabled"${chk(raw.write?.enabled === true)}> Proposer les outils qui modifient le compte (chaque action demande ton accord sur une page protégée par ton mot de passe ; tout est noté dans l'historique)</label></fieldset>
 <fieldset><legend>Terminal</legend>
@@ -426,7 +481,7 @@ ${Object.keys(TOOLSET_PRESETS).map((p) => `<label class="check"><input type="che
     const csrf = guard(req, res, true);
     if (!csrf) return;
     const raw = readRaw(o.settingsPath);
-    const errors = applySettingsForm(raw, req.body ?? {});
+    const errors = applySettingsForm(raw, req.body ?? {}, o.home?.());
     if (errors.length) { send(res, 400, settingsPage(csrf, readRaw(o.settingsPath), errors)); return; }
     updateSettingsFile(o.settingsPath, (r) => { Object.keys(r).forEach((k) => delete r[k]); Object.assign(r, raw); });
     restart();
@@ -439,19 +494,77 @@ ${Object.keys(TOOLSET_PRESETS).map((p) => `<label class="check"><input type="che
     if (!csrf) return;
     const c = o.connections();
     const t = o.terminal?.load();
+    const conns = readRaw(o.settingsPath).connections ?? {};
+    const own = (id: string): any => (id ? conns[id] : undefined);
+    const setLink = (id: string) => (id && CONNECTION_ID_RE.test(id) ? `<a href="/admin/connections/settings?client=${encodeURIComponent(id)}">${own(id) ? "Propres" : "Généraux"} · modifier</a>` : "—");
     const btn = (field: string, value: string, label = "Retirer") =>
       `<form method="post" action="/admin/connections/revoke">${hidden(csrf)}<input type="hidden" name="${field}" value="${esc(value)}"><button type="submit">${label}</button></form>`;
     send(res, 200, layout("Connexions", `
 <h2>Assistants connectés</h2>
-${c.oauth.length ? `<table><tr><th>Assistant</th><th>Retour</th><th>Autorisé le</th><th>Dernière utilisation</th><th></th></tr>
-${c.oauth.map((x) => `<tr><td>${esc(x.client)}</td><td>${esc(x.redirect)}</td><td>${esc(x.authorized_at)}</td><td>${esc(x.last_used_at ?? "—")}</td><td>${btn("connection", x.id)}</td></tr>`).join("")}</table>` : "<p>Aucun.</p>"}
+${c.oauth.length ? `<table><tr><th>Assistant</th><th>Retour</th><th>Autorisé le</th><th>Dernière utilisation</th><th>Réglages</th><th></th></tr>
+${c.oauth.map((x) => `<tr><td>${esc(own(x.client_id)?.label ?? x.client)}</td><td>${esc(x.redirect)}</td><td>${esc(x.authorized_at)}</td><td>${esc(x.last_used_at ?? "—")}</td><td>${setLink(x.client_id)}</td><td>${btn("connection", x.id)}</td></tr>`).join("")}</table>` : "<p>Aucun.</p>"}
 <h2>Clés fixes</h2>
-${c.keys.length ? `<table><tr><th>Nom</th><th>Créée le</th><th>Expire le</th><th>Dernière utilisation</th><th></th></tr>
-${c.keys.map((k) => `<tr><td>${esc(k.name)}</td><td>${esc(k.created_at)}</td><td>${esc(k.expires_at)}</td><td>${esc(k.last_used_at ?? "—")}</td><td>${btn("key", k.name)}</td></tr>`).join("")}</table>` : "<p>Aucune.</p>"}
-${t ? `<h2>Terminal</h2><p>Lecture sans risque : ${t.safeApproved ? "accordée" : "demandée la 1re fois"}.</p>
+${c.keys.length ? `<table><tr><th>Nom</th><th>Créée le</th><th>Expire le</th><th>Dernière utilisation</th><th>Réglages</th><th></th></tr>
+${c.keys.map((k) => `<tr><td>${esc(k.name)}</td><td>${esc(k.created_at)}</td><td>${esc(k.expires_at)}</td><td>${esc(k.last_used_at ?? "—")}</td><td>${setLink(`key:${k.name}`)}</td><td>${btn("key", k.name)}</td></tr>`).join("")}</table>` : "<p>Aucune.</p>"}
+${t ? `<h2>Terminal</h2><p>Lecture sans risque : ${t.safeApproved ? "accordée à tous (ancien réglage)" : t.safeFor.length ? `accordée à ${t.safeFor.map((id) => esc(o.clientName(id))).join(", ")}` : "demandée la 1re fois"}.</p>
 ${t.grants.filter((g) => g.until > Date.now()).map((g) => `<p>${esc(o.clientName(g.clientId))} : libre jusqu'à ${esc(new Date(g.until).toISOString())}</p>`).join("")}
 ${btn("terminal", "all", "Retirer toutes les autorisations du terminal")}` : ""}
 <h2>Tout couper</h2>${btn("connection", "all", "Déconnecter tous les assistants")}`, csrf));
+  });
+
+  // --- settings of one connection
+  const knownClient = (id: string) => {
+    const c = o.connections();
+    return c.oauth.some((x) => x.client_id === id) || c.keys.some((k) => `key:${k.name}` === id) || c.manual_clients.some((m) => m.client_id === id) || !!readRaw(o.settingsPath).connections?.[id];
+  };
+  const connName = (id: string) => (id.startsWith("key:") ? `Clé fixe « ${id.slice(4)} »` : o.clientName(id));
+  const connectionPage = (csrf: string, id: string, raw: any, errors: string[] = [], saved = false) => {
+    const c = raw.connections?.[id] ?? {};
+    const tri = (name: string, v: boolean | undefined, general: boolean) =>
+      `<select name="${name}"><option value=""${v === undefined ? " selected" : ""}>Réglage général (${general ? "oui" : "non"})</option><option value="on"${v === true ? " selected" : ""}>Oui</option><option value="off"${v === false ? " selected" : ""}>Non</option></select>`;
+    const sets: string[] = c.toolsets ?? [];
+    return layout("Réglages d'une connexion", `
+${saved ? `<div class="ok"><p>Enregistré. Le connecteur redémarre : ces réglages s'appliquent à la prochaine demande de cet assistant.</p></div>` : ""}
+${errors.length ? `<div class="warn">${errors.map((e) => `<p class="err">${esc(e)}</p>`).join("")}</div>` : ""}
+<p><strong>${esc(c.label ?? connName(id))}</strong> <span class="muted">(${esc(connName(id) === id ? id : `${connName(id)} · ${id}`)})</span>. Un champ vide reprend le réglage général. Chaque action d'écriture et chaque commande restent soumises à ton accord.</p>
+<form method="post" action="/admin/connections/settings">${hidden(csrf)}<input type="hidden" name="client" value="${esc(id)}">
+<fieldset><legend>Paramètres</legend>
+<label>Nom affiché <input type="text" name="label" maxlength="80" value="${esc(c.label ?? "")}" placeholder="${esc(connName(id))}"></label>
+<label>Découpage des longs résultats en pages ${tri("pagination", c.pagination, raw.pagination?.enabled !== false)}</label>
+<label>Délai maximal d'une commande (secondes) <input type="number" name="terminal_timeout" min="5" max="600" value="${c.terminal_timeout_seconds ?? ""}" placeholder="${raw.terminal?.timeout_seconds ?? 60}"></label></fieldset>
+<fieldset><legend>Espace de travail</legend>
+<label for="cws">Dossier où cet assistant peut voir et modifier des fichiers</label><input id="cws" type="text" name="workspace" value="${esc(c.workspace ?? "")}" placeholder="${esc(raw.workspace ? `général : ${raw.workspace}` : "général : tout ton dossier personnel")}" autocomplete="off">
+<p class="muted">Relatif à ton dossier personnel, ou chemin absolu à l'intérieur. Les outils de fichiers n'en sortent pas, les chemins relatifs partent de là, le terminal y travaille et te redemande chaque commande qui vise ailleurs. L'assistant connaît son chemin absolu.</p></fieldset>
+<fieldset><legend>Droits</legend>
+<p>Profils d'outils (aucun coché = ceux du réglage général) :</p>
+${Object.keys(TOOLSET_PRESETS).map((k) => `<label class="check"><input type="checkbox" name="toolsets" value="${esc(k)}"${sets.includes(k) ? " checked" : ""}> ${esc(k)}</label>`).join("")}
+<label>Outils d'écriture ${tri("write", c.write, raw.write?.enabled === true)}</label>
+<label>Terminal ${tri("terminal", c.terminal, raw.terminal?.enabled === true)}</label>
+<label>Outils à ne jamais proposer à cet assistant (un nom par ligne)<textarea name="disabled_tools" rows="3">${esc((c.disabled_tools ?? []).join("\n"))}</textarea></label></fieldset>
+<div class="actions"><button type="submit">Enregistrer</button> <button type="submit" name="reset" value="1" class="secondary" formnovalidate>Revenir aux réglages généraux</button></div>
+</form>
+<p><a href="/admin/connections">Retour aux connexions</a></p>`, csrf);
+  };
+
+  app.get("/admin/connections/settings", (req, res) => {
+    const csrf = guard(req, res);
+    if (!csrf) return;
+    const id = String(req.query.client ?? "");
+    if (!CONNECTION_ID_RE.test(id) || !knownClient(id)) { send(res, 404, layout("Connexion introuvable", `<div class="warn"><p>Connexion introuvable.</p><p><a href="/admin/connections">Retour</a></p></div>`, csrf)); return; }
+    send(res, 200, connectionPage(csrf, id, readRaw(o.settingsPath)));
+  });
+
+  app.post("/admin/connections/settings", form, (req, res) => {
+    const csrf = guard(req, res, true);
+    if (!csrf) return;
+    const id = String(req.body?.client ?? "");
+    if (!CONNECTION_ID_RE.test(id) || !knownClient(id)) { send(res, 404, layout("Connexion introuvable", `<div class="warn"><p>Connexion introuvable.</p></div>`, csrf)); return; }
+    const raw = readRaw(o.settingsPath);
+    const errors = applyConnectionForm(raw, id, req.body ?? {}, o.home?.());
+    if (errors.length) { send(res, 400, connectionPage(csrf, id, readRaw(o.settingsPath), errors)); return; }
+    updateSettingsFile(o.settingsPath, (r) => { Object.keys(r).forEach((k) => delete r[k]); Object.assign(r, raw); });
+    restart();
+    send(res, 200, connectionPage(csrf, id, raw, [], true));
   });
 
   app.post("/admin/connections/revoke", form, (req, res) => {

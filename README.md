@@ -20,7 +20,8 @@ Tools are named `branch_function` or `branch_subbranch_function`.
 ```
 cpanel-mcp-fr                          [v2] = planned for v2 (write operations, opt-in) · [idea] = to check
 ├── capabilities
-│   └── capabilities_get ............. detected tools, unavailable ones and why, enabled features, settings file status
+│   ├── capabilities_get ............. detected tools, unavailable ones and why, enabled features, settings file status
+│   └── workspace_info_get ........... absolute path of this connection's workspace (folder where it may see and change files), path from the home folder, its rights (profile, write tools, terminal). Done (0.29.0)
 ├── account
 │   ├── account_overview_get ......... everything to get one's bearings in one call: account, disk, each site (folder, type, PHP, SSL), Node.js apps, databases, available tools. Start here
 │   ├── account_info_get ............. user information, disk quota, resource usage
@@ -854,6 +855,22 @@ Common base for the next tools (0.28.0):
 - **Generated passwords** (mailboxes, FTP, MySQL… in the next versions): made on the machine that runs the connector, saved in the settings file under `generated_secrets` (mode 600), never returned to the AI. Every answer, error and history line goes through a filter that replaces them with `[masked]`; the terminal hides them too.
 - **Safe write of the settings file**: result checked, previous version kept as `config.json.bak`, new one written to a temporary file then renamed: a crash never leaves half a file, and a broken file is never overwritten.
 - **Outbox**: the only folder files may be taken from to be sent to the account (import, attachment, SSL key). Default: `outbox` next to the settings file; change it with `"outbox": { "path": "…", "max_mb": 50 }`. Tools take a **name inside it**, never a free path: absolute path, `..`, link leading out, folder or file too large are refused, and the content never goes through the AI. In remote mode the folder is on the server: put files there with the file manager or FTP. `outbox_files_list` shows what is waiting.
+
+### Settings, rights and workspace of each connection
+
+Each assistant connected to the connector (and each fixed key) can have **its own settings**, in the panel (Connections › Settings) or in the settings file under `"connections": { "<client id>": { … } }`. A missing value takes the general setting.
+
+- **Settings**: name shown, pagination, longest time of a terminal command.
+- **Rights**: tool profiles (chosen among those the connector offers), tools never offered, write tools yes/no, terminal yes/no. Every action and every command still needs your approval. "Commands without risk" approved once now count for that connection only.
+- **Workspace**: the folder where the assistant may **see and change** files (general setting `"workspace"`, or one per connection). Relative paths start there; every cPanel call naming a file or folder (file tools, folder privacy and indexes, backups) is refused outside it, whatever the tool; write actions outside it are refused before asking; the terminal runs there and asks **every time** for a command that may leave it (`..`, `~`, absolute path, `cd`, variables), never covered by a duration. A wrong value never widens access: nothing is reachable until it is fixed. Account-wide tools (domains, DNS, mail…) follow the rights, not the workspace. The terminal guard is not a sandbox: a script run from the workspace can still go elsewhere, hence the approval of each command.
+- **`workspace_info_get`**: the assistant reads the **absolute path** of its workspace, its path from the home folder and its rights.
+
+```json
+"workspace": "public_html",
+"connections": {
+  "<client id shown in the panel>": { "label": "Claude (shop)", "workspace": "public_html/shop", "toolsets": ["web"], "write": true, "terminal": false }
+}
+```
 
 ### Sign-in on the connector's pages
 

@@ -7,9 +7,11 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { CpanelError } from "./cpanel.js";
 import { detect } from "./detection.js";
-import { Context, ToolDef } from "./tools.js";
+import { Context, ToolDef, TOOLS } from "./tools.js";
+import { branchOf, expandToolsets, toolsetAllows } from "./toolsets.js";
+import { homeDir, workspaceOf } from "./workspace.js";
 
-export const VERSION = "0.28.0";
+export const VERSION = "0.29.0";
 const MAX_OUTPUT = 60_000;
 
 // ---------------------------------------------------------------- pagination of long results
@@ -59,9 +61,13 @@ export type Detected = Awaited<ReturnType<typeof detect>>;
 /** `pre`: detection already done (remote mode builds one server per request). */
 export async function buildServer(ctx: Context, pre?: Detected) {
   const pg = ctx.settings?.pagination ?? { enabled: true, ttlMinutes: DEFAULT_TTL_MIN };
-  const { detection, tools } = pre ?? (await detect(ctx));
+  const { detection, tools: detected } = pre ?? (await detect(ctx));
+  // This connection's own profile and turned-off tools (chosen among the tools the connector offers).
+  const own = ctx.connection?.own;
+  const ownSets = own?.toolsets?.length ? expandToolsets(own.toolsets, new Set(TOOLS.map((t) => branchOf(t.name)))).branches : undefined;
+  const tools = detected.filter((t) => toolsetAllows(t.name, ownSets) && !ctx.cfg.disabledTools.has(t.name));
   ctx.detection = {
-    available: ["capabilities_get", ...(pg.enabled ? ["output_page_get"] : []), ...tools.map((t) => t.name)],
+    available: ["capabilities_get", "workspace_info_get", ...(pg.enabled ? ["output_page_get"] : []), ...tools.map((t) => t.name)],
     unavailable: ((detection as any).tools ?? []).filter((t: any) => t.status !== "available").map((t: any) => ({ tool: t.name, reason: t.reason ?? t.status })),
   };
   const server = new McpServer({ name: "cpanel-mcp-fr", version: VERSION });
@@ -87,6 +93,46 @@ export async function buildServer(ctx: Context, pre?: Detected) {
         }, "capabilities_get", extra, pg),
       }],
     })
+  );
+
+  server.registerTool(
+    "workspace_info_get",
+    {
+      title: "Your workspace and rights on this connector",
+      description:
+        "Absolute path of the folder where you may see and change files (relative paths start there), the home folder, and the rights of this connection: profile, write tools, terminal. Call it before working on files",
+      inputSchema: {},
+      annotations: { readOnlyHint: true },
+    },
+    async () => {
+      const ws = workspaceOf(ctx);
+      const home = homeDir(ctx);
+      return {
+        content: [{
+          type: "text" as const,
+          text: JSON.stringify({
+            connection: ctx.connection ? { name: ctx.connection.name, own_settings: !!ctx.connection.own } : undefined,
+            workspace: {
+              absolute_path: ws,
+              relative_to_home: ws === home ? "." : ws.startsWith(home + "/") ? ws.slice(home.length + 1) : ws,
+              whole_home: ws === home,
+              ...(ctx.workspaceError ? { problem: `${ctx.workspaceError} — nothing is reachable until the user fixes it` } : {}),
+              rule: ws === home
+                ? "Files anywhere in the home folder (except blocked paths)."
+                : "File tools only reach this folder; relative paths start here; the terminal runs here and asks the user every time for a command naming a path outside it.",
+            },
+            home_folder: home,
+            rights: {
+              profile: own?.toolsets ?? ctx.cfg.toolsets ?? ctx.settings?.toolsets ?? "everything the connector offers",
+              tools_turned_off: [...ctx.cfg.disabledTools],
+              write_tools: writeEnabled(ctx) ? "yes, each action approved by the user" : "no",
+              terminal: ctx.terminal ? "yes, with the user's approval" : "no",
+              pagination: pg.enabled,
+            },
+          }, null, 2),
+        }],
+      };
+    }
   );
 
   if (pg.enabled) server.registerTool(

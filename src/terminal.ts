@@ -19,11 +19,12 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameS
 import { dirname, join } from "node:path";
 import { isDenied } from "./config.js";
 import { connectorConflicts } from "./connector.js";
+import { inWorkspace, workspaceOf } from "./workspace.js";
 import type { Context } from "./tools.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-export type Kind = "safe" | "risky" | "connector" | "write";
+export type Kind = "safe" | "risky" | "connector" | "outside" | "write";
 
 export interface Classification {
   kind: Kind;
@@ -53,7 +54,10 @@ export interface Approval {
 }
 
 interface TerminalState {
+  /** Old setting (before 0.29.0): commands without risk pre-approved for every assistant */
   safeApproved: boolean;
+  /** Assistants for which commands without risk run without asking (each connection approves for itself) */
+  safeFor: string[];
   grants: { clientId: string; until: number }[];
   approvals: Approval[];
 }
@@ -99,14 +103,40 @@ export function homeOf(ctx: Context) {
   return (ctx.home ?? `/home/${ctx.cfg.username}`).replace(/\/$/, "");
 }
 
-/** Folder the command runs in: inside the home folder, not denied. */
+/** Folder the command runs in: inside the workspace (default: the workspace itself), relative paths start there. */
 export function resolveCwd(ctx: Context, cwd?: string): string {
   const home = homeOf(ctx);
-  let p = (cwd ?? "").trim().replace(/^~(?=\/|$)/, home) || home;
-  if (!p.startsWith("/")) p = `${home}/${p}`;
+  const ws = workspaceOf(ctx);
+  let p = (cwd ?? "").trim().replace(/^~(?=\/|$)/, home) || ws;
+  if (!p.startsWith("/")) p = `${ws}/${p}`;
   p = norm(p);
   if (p !== home && !p.startsWith(home + "/")) throw new Error(`The folder must be inside the account (${home}).`);
+  if (!inWorkspace(ctx, p)) throw new Error(`The folder must be inside your workspace (${ws}).`);
   return p;
+}
+
+/**
+ * With a workspace smaller than the home folder: what in the command may reach outside it. Not a sandbox (a
+ * script can still go elsewhere): such commands are asked every time, never covered by a duration.
+ */
+function outsideWorkspace(ctx: Context, command: string, cwd: string): string[] {
+  const ws = workspaceOf(ctx);
+  if (ws === homeOf(ctx)) return [];
+  const home = homeOf(ctx);
+  const notes: string[] = [];
+  const tokens = command.split(/[\s;&|<>()`{}=,'"]+/).filter(Boolean);
+  for (const t of tokens) {
+    if (/^(cd|pushd|popd|chroot)$/.test(t)) notes.push(`changes folder (${t}): may leave the workspace`);
+    else if (/^\$|\$\{?HOME/.test(t)) notes.push(`variable: may point outside the workspace (${t})`);
+    else if (t.split("/").includes("..")) {
+      const p = norm(`${cwd}/${t}`);
+      if (!inWorkspace(ctx, p)) notes.push(`path outside the workspace: ${p}`);
+    } else if (t.startsWith("~") || t.startsWith("/")) {
+      const p = norm(t.replace(/^~(?=\/|$)/, home));
+      if (!inWorkspace(ctx, p)) notes.push(`path outside the workspace: ${p}`);
+    }
+  }
+  return [...new Set(notes)];
 }
 
 export async function classify(ctx: Context, command: string, cwd: string): Promise<Classification> {
@@ -128,6 +158,8 @@ export async function classify(ctx: Context, command: string, cwd: string): Prom
   }
   const touches = [...byFolder.values()];
   if (touches.length) return { kind: "connector", notes: touches };
+  const out = outsideWorkspace(ctx, command, cwd);
+  if (out.length) return { kind: "outside", notes: out };
 
   if (!command.trim()) return { kind: "risky", notes: ["empty command"] };
   if (SHELL_CHARS.test(command)) notes.push("uses shell operators, variables, wildcards or redirections");
@@ -200,9 +232,9 @@ export class TerminalService {
   load(): TerminalState {
     try {
       const d = JSON.parse(readFileSync(this.statePath, "utf8"));
-      return { safeApproved: d.safeApproved === true, grants: Array.isArray(d.grants) ? d.grants : [], approvals: Array.isArray(d.approvals) ? d.approvals : [] };
+      return { safeApproved: d.safeApproved === true, safeFor: Array.isArray(d.safeFor) ? d.safeFor.filter((x: unknown) => typeof x === "string") : [], grants: Array.isArray(d.grants) ? d.grants : [], approvals: Array.isArray(d.approvals) ? d.approvals : [] };
     } catch {
-      return { safeApproved: false, grants: [], approvals: [] };
+      return { safeApproved: false, safeFor: [], grants: [], approvals: [] };
     }
   }
   save(st: TerminalState) {
@@ -242,7 +274,7 @@ export class TerminalService {
       a.grantMinutes = grantMinutes;
       st.grants.push({ clientId: a.clientId, until: Date.now() + grantMinutes * 60_000 });
     }
-    if (allow && a.kind === "safe") st.safeApproved = true;
+    if (allow && a.kind === "safe" && !st.safeFor.includes(a.clientId)) st.safeFor.push(a.clientId);
     this.save(st);
     this.log({ event: allow ? "approved" : "denied", client: a.clientName, command: a.command, cwd: a.cwd, kind: a.kind, grant_minutes: a.grantMinutes ?? 0 });
     return a;
@@ -261,16 +293,18 @@ export class TerminalService {
     return a;
   }
 
-  isSafeApproved() {
-    return this.load().safeApproved;
+  isSafeApproved(clientId: string) {
+    const st = this.load();
+    return st.safeApproved || st.safeFor.includes(clientId);
   }
 
   revoke(): { grants: number; safe_reset: boolean } {
     const st = this.load();
     const n = st.grants.length;
-    const safe = st.safeApproved;
+    const safe = st.safeApproved || st.safeFor.length > 0;
     st.grants = [];
     st.safeApproved = false;
+    st.safeFor = [];
     st.approvals = st.approvals.filter((a) => a.status !== "pending" && a.status !== "approved");
     this.save(st);
     this.log({ event: "revoked" });
@@ -350,7 +384,7 @@ export function registerTerminalTools(server: McpServer, ctx: Context, svc: Term
         "Runs one bash command as the cPanel user, in a folder of the account. The user approves on a page of the connector: read commands without risk once for all, others for this command or for a duration they choose, anything touching the connector every time. If approval is needed, give the user the approval_url, wait for them, then call again with approval_id only. Secrets are masked in the output",
       inputSchema: {
         command: z.string().min(1).max(2000).optional().describe("The command (bash). Not needed with approval_id"),
-        cwd: z.string().max(500).optional().describe("Folder, relative to the home folder (default: home)"),
+        cwd: z.string().max(500).optional().describe("Folder, relative to your workspace (default: the workspace; see workspace_info_get)"),
         reason: z.string().min(5).max(300).optional().describe("Why, shown to the user (required for a new command)"),
         timeout_seconds: z.number().int().min(5).max(600).optional().describe(`Default and maximum: ${maxTimeout}`),
         approval_id: z.string().max(100).optional().describe("Run the command the user just approved"),
@@ -374,7 +408,7 @@ export function registerTerminalTools(server: McpServer, ctx: Context, svc: Term
         const cls = await classify(ctx, command, cwd);
         kind = cls.kind;
         const until = svc.grantUntil(client);
-        if (cls.kind === "safe" && svc.isSafeApproved()) how = "without risk (approved once for all)";
+        if (cls.kind === "safe" && svc.isSafeApproved(client)) how = "without risk (approved once for all)";
         else if (cls.kind === "risky" && until) how = `free until ${new Date(until).toISOString()}`;
         else {
           if (cls.kind === "connector" && ctx.settings?.connectorProtection.ask === false) {
@@ -406,10 +440,10 @@ export function registerTerminalTools(server: McpServer, ctx: Context, svc: Term
       inputSchema: { limit: z.number().int().min(1).max(200).default(30) },
       annotations: { readOnlyHint: true },
     },
-    async ({ limit }: { limit: number }) => {
+    async ({ limit }: { limit: number }, extra: any) => {
       const st = svc.load();
       return text(JSON.stringify({
-        commands_without_risk: st.safeApproved ? "run without asking (approved once)" : "asked the first time",
+        commands_without_risk: st.safeApproved || st.safeFor.includes(callerOf(extra)) ? "run without asking for you (approved once)" : "asked the first time",
         grants: st.grants.filter((g) => g.until > Date.now()).map((g) => ({ assistant: clientName(g.clientId), until: new Date(g.until).toISOString() })),
         events: svc.history(limit ?? 30),
       }, null, 2));

@@ -39,7 +39,9 @@ async function start(extra = {}) {
     ...extra,
   };
   const state = new RemoteState(rs.statePath);
-  const makeServer = async () => {
+  const seen = [];
+  const makeServer = async (clientId) => {
+    seen.push(clientId);
     const s = new McpServer({ name: "test", version: "0" });
     s.registerTool("ping_get", { description: "ping", inputSchema: {} }, async () => ({ content: [{ type: "text", text: "pong" }] }));
     return s;
@@ -48,7 +50,7 @@ async function start(extra = {}) {
   const http = createServer(app);
   await new Promise((r) => http.listen(port, "127.0.0.1", r));
   const base = rs.publicUrl;
-  return { base, rs, provider, state, close: () => new Promise((r) => http.close(r)) };
+  return { base, rs, provider, state, seen, close: () => new Promise((r) => http.close(r)) };
 }
 
 const form = (o) => new URLSearchParams(o).toString();
@@ -206,6 +208,7 @@ test("OAuth flow: discovery, registration, consent with the owner password, PKCE
     assert.equal(again.json.error, "invalid_grant");
 
     assert.equal(await callTool(s.base, t.tokens.access_token), "pong");
+    assert.ok(s.seen.at(-1) && s.seen.at(-1) !== "local", "the server is built for the calling connection");
     const bogus = await fetch(`${s.base}/mcp`, { method: "POST", headers: { Authorization: "Bearer nope", "Content-Type": "application/json" }, body: "{}" });
     assert.equal(bogus.status, 401);
 
@@ -314,6 +317,7 @@ test("fixed access keys: Bearer or X-API-Key, revocable, stored hashed", async (
     const key = new RemoteState(s.rs.statePath).createKey("lm-studio", 30);
     assert.match(key, /^cpmcp_/);
     assert.equal(await callTool(s.base, key), "pong");
+    assert.match(s.seen.at(-1), /^key:/, "a fixed key is its own connection");
     const viaHeader = await fetch(`${s.base}/mcp`, {
       method: "POST",
       headers: { "X-API-Key": key, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },

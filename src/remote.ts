@@ -294,6 +294,7 @@ export class RemoteState {
     return {
       oauth: Object.entries(this.data.families).map(([id, f]) => ({
         id: id.slice(0, 8),
+        client_id: f.clientId,
         client: this.data.clients[f.clientId]?.client_name ?? f.clientId,
         redirect: this.data.clients[f.clientId]?.redirect_uris?.[0],
         authorized_at: iso(f.created),
@@ -624,6 +625,7 @@ function approvalPage(a: Approval, host: string, error?: string, username = ""):
 <option value="15">Et les autres commandes de cet assistant pendant 15 minutes</option>
 <option value="60">… pendant 1 heure</option><option value="240">… pendant 4 heures</option><option value="1440">… pendant 24 heures</option></select>`,
     write: `<div class="note"><p><strong>Modification de ton compte d'hébergement</strong>, autorisée pour cette fois seulement.${a.undo ? ` Pour l'annuler ensuite : <code>${esc(a.undo)}</code>.` : ""}</p></div>`,
+    outside: `<div class="danger"><p><strong>Cette commande peut sortir de l'espace de travail de l'assistant.</strong> Autorisation pour cette fois seulement ; la commande sera redemandée à chaque fois.</p></div>`,
     connector: `<div class="danger"><p><strong>Cette ${a.type === "write" ? "action" : "commande"} touche le connecteur lui-même</strong> (son dossier, son paramétrage ou son domaine). Elle peut couper l'accès de l'IA ou affaiblir sa sécurité. Autorisation pour cette fois seulement.</p></div>`,
   };
   const left = Math.max(1, Math.round((a.expires - Date.now()) / 60_000));
@@ -653,13 +655,14 @@ export interface RemoteAppOptions {
   rs: RemoteSettings;
   state: RemoteState;
   /** Builds a fresh MCP server (one per request, stateless). */
-  makeServer: () => Promise<{ connect: (t: any) => Promise<void>; close: () => Promise<void> }>;
+  /** Builds the MCP server for the connection that calls (client id from the token) */
+  makeServer: (clientId?: string) => Promise<{ connect: (t: any) => Promise<void>; close: () => Promise<void> }>;
   /** Terminal approvals (settings terminal.enabled) */
   terminal?: TerminalService;
   /** Approval requests (terminal and write tools); defaults to the terminal's */
   approvals?: TerminalService;
   /** Management panel at /admin (settings admin_panel) */
-  admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void };
+  admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void; home?: () => string };
 }
 
 export function createRemoteApp({ rs, state, makeServer, terminal, approvals = terminal, admin }: RemoteAppOptions) {
@@ -731,7 +734,7 @@ export function createRemoteApp({ rs, state, makeServer, terminal, approvals = t
 
   app.all("/mcp", apiKeyHeader, bearer, express.json({ limit: "1mb" }), async (req: Request, res: Response) => {
     try {
-      const server = await makeServer();
+      const server = await makeServer((req as any).auth?.clientId);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on("close", () => {
         transport.close().catch(() => {});

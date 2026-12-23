@@ -5,6 +5,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { loadConfig } from "./config.js";
 import { CpanelClient } from "./cpanel.js";
 import { buildServer } from "./server.js";
+import { detect } from "./detection.js";
+import { connectionCtx } from "./workspace.js";
 import { loadSettings } from "./settings.js";
 import { MailService } from "./mail.js";
 import { DavService } from "./dav.js";
@@ -24,7 +26,9 @@ async function main() {
   for (const w of settings.warnings) console.error(`[cpanel-mcp-fr] warning: ${w}`);
   const client = new CpanelClient(cfg);
   const ctx: Context = { client, cfg, settings, mail: new MailService(settings, client, cfg.host), dav: new DavService(settings, cfg.host) };
-  const { server, detection, tools } = await buildServer(ctx);
+  // Detection first (it finds the home folder), then this connection's settings and workspace.
+  const pre = await detect(ctx);
+  const { server, detection, tools } = await buildServer(connectionCtx(ctx, undefined), pre);
   console.error(
     `[cpanel-mcp-fr] ${tools.length} tool(s) available on ${cfg.host}` + (detection.problem ? ` — ${detection.problem}` : "")
   );

@@ -14,6 +14,7 @@ import { createInterface } from "node:readline";
 import { loadConfig } from "./config.js";
 import { CpanelClient } from "./cpanel.js";
 import { buildServer, Detected, VERSION } from "./server.js";
+import { connectionCtx } from "./workspace.js";
 import { detect } from "./detection.js";
 import { loadSettings, ANTHROPIC_IP_RANGE, Settings, REDIRECT_PRESETS, SPECIAL_REDIRECTS } from "./settings.js";
 import { MailService } from "./mail.js";
@@ -47,31 +48,35 @@ export async function runRemote() {
   // Detection once at start (after the settings are checked), refreshed every 6 hours.
   let detected: Detected | undefined;
   let detectedAt = Date.now();
-  const makeServer = async () => {
+  // One server per request, built for the connection that calls (its own settings, rights and workspace).
+  const sameAccount = userInfo().username === ctx.cfg.username;
+  const makeServer = async (clientId?: string) => {
     if (!detected) detected = await detect(ctx);
     if (Date.now() - detectedAt > 6 * 3600_000) {
       detectedAt = Date.now();
       detect(ctx).then((d) => (detected = d)).catch(() => {});
     }
-    return (await buildServer(ctx, detected)).server;
+    return (await buildServer(connectionCtx(ctx, clientId, { terminalAllowed: sameAccount }), detected)).server;
   };
 
   const state = new RemoteState(settings.remote.statePath);
   ctx.clientName = (id) => state.clientName(id);
-  if (settings.terminal.enabled || writeEnabled(ctx)) {
+  const conns = Object.values(settings.connections);
+  const anyTerminal = settings.terminal.enabled || conns.some((c) => c.terminal === true);
+  const anyWrite = writeEnabled(ctx) || conns.some((c) => c.write === true);
+  if (anyTerminal || anyWrite) {
     if (!settings.remote.publicUrl) throw new Error("remote.public_url is missing. Run: cpanel-mcp-fr remote-setup");
     ctx.approvals = new TerminalService(ctx, settings.remote.publicUrl, dirname(settings.remote.statePath));
     // The terminal runs commands as the connector's own system user. Installed in a separate account
     // (an o2switch "Lune") that manages another one, it would act on the wrong account: not offered.
-    const sameAccount = userInfo().username === ctx.cfg.username;
-    if (settings.terminal.enabled && !sameAccount) {
+    if (anyTerminal && !sameAccount) {
       say(`terminal not offered: the connector runs as "${userInfo().username}" but manages "${ctx.cfg.username}" (separate account); commands would not reach the managed account`);
     }
-    if (settings.terminal.enabled && sameAccount) {
+    if (anyTerminal && sameAccount) {
       ctx.terminal = ctx.approvals;
       say(`terminal enabled: every command needs the owner's approval on ${settings.remote.publicUrl}/approve/…`);
     }
-    if (writeEnabled(ctx)) say(`write tools enabled: every action needs the owner's approval on ${settings.remote.publicUrl}/approve/…`);
+    if (anyWrite) say(`write tools enabled: every action needs the owner's approval on ${settings.remote.publicUrl}/approve/…`);
   }
   const { app, resource } = createRemoteApp({
     rs: settings.remote,
@@ -79,7 +84,7 @@ export async function runRemote() {
     makeServer,
     terminal: ctx.terminal,
     approvals: ctx.approvals,
-    admin: settings.adminPanel ? { settingsPath: settings.path, appRoot: connectorAppRoot(), version: VERSION } : undefined,
+    admin: settings.adminPanel ? { settingsPath: settings.path, appRoot: connectorAppRoot(), version: VERSION, home: () => (ctx.home ?? `/home/${cfg.username}`).replace(/\/+$/, "") } : undefined,
   });
   if (settings.adminPanel) say(`management panel: ${settings.remote.publicUrl}/admin (owner password)`);
   detected = await detect(ctx);

@@ -27,7 +27,7 @@ async function start() {
     return { status: r.status, text: await r.text(), setCookie: r.headers.get("set-cookie"), location: r.headers.get("location") };
   };
   const login = async () => {
-    const r = await req("/admin/login", { method: "POST", body: { password: PW } });
+    const r = await req("/admin/login", { method: "POST", body: { username: "localhost", password: PW } });
     cookie = r.setCookie.split(";")[0];
     return r;
   };
@@ -39,7 +39,8 @@ test("without the owner password, nothing is shown: every page is the password p
   const a = await start();
   for (const p of ["/admin", "/admin/settings", "/admin/connections", "/admin/update"]) {
     const r = await a.req(p);
-    assert.match(r.text, /Mot de passe du propriétaire/, p);
+    assert.match(r.text, /Panneau de gestion/, p);
+    assert.match(r.text, /name="username"/, p);
     for (const leak of ["claude", "9.9.9", "mail", "Réglages", "Connexions", "SECRETTOKEN", "Assistants"]) assert.ok(!r.text.includes(leak), `${p} shows "${leak}"`);
   }
   for (const p of ["/admin/settings", "/admin/restart", "/admin/connections/revoke", "/admin/update/check", "/admin/update/apply", "/admin/logout"]) {
@@ -48,15 +49,16 @@ test("without the owner password, nothing is shown: every page is the password p
   assert.equal(a.restarts(), 0);
   // forged or expired cookie
   a.setCookie("cpmcp_admin=9999999999.abc.forged");
-  assert.match((await a.req("/admin/settings")).text, /Mot de passe du propriétaire/);
+  assert.match((await a.req("/admin/settings")).text, /name="username"/);
   a.setCookie(`cpmcp_admin=${Math.floor(Date.now() / 1000) - 10}.abc.x`);
-  assert.match((await a.req("/admin")).text, /Mot de passe du propriétaire/);
+  assert.match((await a.req("/admin")).text, /name="username"/);
   await a.close();
 });
 
 test("login: wrong password refused; right one gives a protected session cookie", async () => {
   const a = await start();
-  assert.equal((await a.req("/admin/login", { method: "POST", body: { password: "wrong" } })).status, 401);
+  assert.equal((await a.req("/admin/login", { method: "POST", body: { username: "localhost", password: "wrong" } })).status, 401);
+  assert.equal((await a.req("/admin/login", { method: "POST", body: { username: "other", password: PW } })).status, 401, "right password, wrong user name");
   const r = await a.login();
   assert.equal(r.status, 303);
   assert.match(r.setCookie, /HttpOnly/); assert.match(r.setCookie, /SameSite=Strict/); assert.match(r.setCookie, /Path=\/admin/); assert.match(r.setCookie, /Max-Age=1800/);

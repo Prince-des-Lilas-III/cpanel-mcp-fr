@@ -73,8 +73,8 @@ async function beginAuth(base) {
   return { client, verifier, request, html };
 }
 
-async function consent(base, request, password, action = "allow") {
-  return fetch(`${base}/consent`, { method: "POST", headers: FORM, body: form({ request, password, action }), redirect: "manual" });
+async function consent(base, request, password, action = "allow", username = "localhost") {
+  return fetch(`${base}/consent`, { method: "POST", headers: FORM, body: form({ request, username, password, action }), redirect: "manual" });
 }
 
 async function token(base, body) {
@@ -171,11 +171,14 @@ test("OAuth flow: discovery, registration, consent with the owner password, PKCE
 
     const a = await beginAuth(s.base);
     assert.match(a.html, /claude\.ai/);
-    assert.match(a.html, /cliquer sur « Connecter » dans ton assistant IA/);
+    assert.match(a.html, /cliquer sur « Connecter »<\/strong> dans ton assistant/);
     assert.ok(!a.html.includes(PASSWORD));
 
     // Wrong password: no code.
     const wrong = await consent(s.base, a.request, "not the password");
+    // Right password, wrong user name: refused too
+    assert.equal((await consent(s.base, a.request, PASSWORD, "allow", "someone")).status, 401);
+    assert.match(await (await consent(s.base, a.request, PASSWORD, "allow", "")).text(), /Utilisateur ou mot de passe incorrect/);
     assert.equal(wrong.status, 401);
     assert.equal(wrong.headers.get("location"), null);
 

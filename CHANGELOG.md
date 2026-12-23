@@ -3,6 +3,13 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.27.5 — 2026-12-23
+
+### Changed
+- New look for every page of the connector (consent, approvals, management panel, messages): dark navy side bar or top bar, cream background, white blocks with dark headers, orange buttons; no logo or product name; a reminder never to type the hosting password there. Shared in `src/ui.ts`, still without any script.
+- Sign-in now asks for a **user name** with the owner password on all those pages. Default: the connector's host name; set `remote.owner_username` (or in the panel) to change it. A wrong user name counts towards the lockout.
+- Change history: the assistant is named (e.g. "Claude") instead of its technical id.
+
 ## 0.27.4 — 2026-12-23
 
 ### Fixed

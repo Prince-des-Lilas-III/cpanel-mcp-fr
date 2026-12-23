@@ -847,6 +847,12 @@ An action touching the connector itself says so in the same confirmation (and st
 
 First tool: `cron_email_set`. The others come in small groups, in the order of the planning document.
 
+### Sign-in on the connector's pages
+
+The assistants' consent page, the approval pages (terminal, writes) and the management panel all ask for two fields: **User** and **Password**. The user is by default the connector's address (e.g. `mcp.example.com`); change it in the panel (Settings › Access) or with `"remote": { "owner_username": "…" }`. The password is the owner's, chosen with `remote-setup` — never the hosting one. A wrong user counts as a wrong password for the lockout after several attempts. Both fields are recognised by password managers.
+
+The pages use a sober look (dark navy side bar, cream background, orange buttons), with no logo or product name, and remind at the bottom never to type the hosting password there.
+
 ### Management panel
 
 In remote mode, the connector has a panel at `https://mcp.example.com/admin`. **Nothing is visible without the owner password**: without a session, every page only shows the password request (same attempt limits as the consent page). The session lasts 30 minutes (cookie `HttpOnly`, `Secure`, `SameSite=Strict`), every form carries an anti-forgery token, and the page has no script.

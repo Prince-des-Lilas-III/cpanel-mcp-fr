@@ -13,6 +13,7 @@ import { dirname, join } from "node:path";
 import express, { type Express, type Request, type Response } from "express";
 import { REDIRECT_PRESETS, SPECIAL_REDIRECTS, updateSettingsFile } from "./settings.js";
 import { TOOLSET_PRESETS } from "./toolsets.js";
+import { credentials, esc, page } from "./ui.js";
 
 export interface AdminOptions {
   settingsPath: string;
@@ -21,7 +22,9 @@ export interface AdminOptions {
   appRoot: string;
   version: string;
   secure: boolean;
-  checkOwner: (ip: string, password: string) => { ok: true } | { ok: false; wait?: number };
+  checkOwner: (ip: string, username: string, password: string) => { ok: true } | { ok: false; wait?: number };
+  /** Connector address shown in the top bar */
+  host?: string;
   connections: () => { oauth: any[]; keys: any[]; manual_clients: any[] };
   revokeConnection: (idPrefix: string) => boolean;
   revokeKey: (name: string) => boolean;
@@ -33,18 +36,6 @@ export interface AdminOptions {
 
 const COOKIE = "cpmcp_admin";
 const SESSION_SECONDS = 30 * 60;
-
-const esc = (s: unknown) =>
-  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-
-const STYLE = `body{font:15px/1.5 system-ui,sans-serif;max-width:48rem;margin:2rem auto;padding:0 1rem;color:#222}
-h1{font-size:1.3rem}h2{font-size:1.1rem;margin-top:1.6rem}.box{border:1px solid #ccc;border-radius:8px;padding:1rem;margin:1rem 0;background:#fafafa}
-.warn{border-color:#d88;background:#fff4f4}.ok{border-color:#8c8;background:#f4fff4}.err{color:#b00;font-weight:600}
-nav form{display:inline}nav a,nav button{margin-right:.8rem}input[type=password],input[type=text],input[type=number],textarea{padding:.4rem;font-size:.95rem;box-sizing:border-box}
-input[type=password],textarea{width:100%}button{padding:.45rem 1rem;font-size:.95rem;cursor:pointer}code,pre{background:#eee;border-radius:3px}
-code{padding:0 .25rem}pre{padding:.6rem;white-space:pre-wrap;word-break:break-word;font-size:.85rem}table{border-collapse:collapse;width:100%}
-td,th{border-bottom:1px solid #ddd;padding:.3rem .4rem;text-align:left;font-size:.9rem;vertical-align:top}label{display:block;margin:.35rem 0}
-fieldset{border:1px solid #ccc;border-radius:8px;margin:1rem 0}`;
 
 function send(res: Response, status: number, html: string, extraHeaders: Record<string, string> = {}) {
   res
@@ -271,6 +262,7 @@ export function applySettingsForm(raw: any, body: any): string[] {
   for (const e of extra) if (!ADDR_RE.test(e)) errors.push(`Adresse de retour invalide : ${e}`);
   if (!redirects.length && !extra.length) errors.push("Choisis au moins un assistant autorisé.");
   const ips = lines(body.allowed_ips);
+  if (String(body.owner_username ?? "").trim().length > 120 || /\s/.test(String(body.owner_username ?? "").trim())) errors.push("Nom d'utilisateur : sans espace, 120 caractères au plus.");
   for (const ip of ips) if (!IP_RE.test(ip)) errors.push(`Adresse IP invalide : ${ip}`);
   const access = int(body.access_minutes, 5, 1440, "Durée du jeton d'accès (minutes)", errors);
   const refresh = int(body.refresh_days, 1, 365, "Durée de la connexion (jours)", errors);
@@ -284,6 +276,9 @@ export function applySettingsForm(raw: any, body: any): string[] {
   delete raw.remote.allowed_redirect_uris;
   delete raw.remote.allow_loopback_redirects;
   raw.remote.allowed_ips = ips;
+  const ou = String(body.owner_username ?? "").trim();
+  if (ou) raw.remote.owner_username = ou;
+  else delete raw.remote.owner_username;
   raw.remote.access_token_seconds = access * 60;
   raw.remote.refresh_token_seconds = refresh * 86400;
   if (toolsets.length) raw.toolsets = toolsets;
@@ -310,19 +305,24 @@ export function mountAdmin(app: Express, o: AdminOptions) {
   const form = express.urlencoded({ extended: false, limit: "16kb" });
   const cookieFlags = `Path=/admin; HttpOnly; SameSite=Strict${o.secure ? "; Secure" : ""}`;
 
-  const layout = (title: string, body: string, csrf?: string, extraHead = "") =>
-    `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} — cpanel-mcp-fr</title>${extraHead}<style>${STYLE}</style></head><body>
-${csrf ? `<nav><a href="/admin">Tableau de bord</a><a href="/admin/settings">Réglages</a><a href="/admin/connections">Connexions</a><a href="/admin/update">Mise à jour</a>
-<form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Se déconnecter</button></form></nav>` : ""}
-<h1>${esc(title)}</h1>${body}</body></html>`;
+  const NAV: [string, string][] = [["/admin", "Tableau de bord"], ["/admin/settings", "Réglages"], ["/admin/connections", "Connexions"], ["/admin/update", "Mise à jour"]];
+  const layout = (title: string, body: string, csrf?: string, extraHead = "", current = "") =>
+    page({
+      title, host: o.host, head: extraHead,
+      nav: csrf
+        ? `<nav>${NAV.map(([href, label]) => `<a href="${href}"${href === current ? ' class="on"' : ""}>${label}</a>`).join("")}
+<div class="sep"></div><form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${esc(csrf)}"><button type="submit">Se déconnecter</button></form></nav>`
+        : undefined,
+    }, `<h1>${esc(title)}</h1>${body}`);
 
-  const loginPage = (error?: string) =>
-    layout("Panneau de gestion du connecteur", `<form method="post" action="/admin/login" autocomplete="off"><div class="box">
-<p>Réservé au propriétaire. Une IA ne doit jamais te demander ce mot de passe.</p>
+  const loginPage = (error?: string, username = "") =>
+    page({ title: "Panneau de gestion", host: o.host, width: "narrow" }, `<h1>Panneau de gestion</h1><div class="card"><div class="head">Connexion du propriétaire</div><div class="body">
+<p class="muted" style="margin-top:0">Réservé au propriétaire du connecteur. Une IA ne doit jamais te demander ces identifiants.</p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
-<label for="pw">Mot de passe du propriétaire</label><input id="pw" type="password" name="password" autocomplete="current-password" autofocus>
-<p><button type="submit">Entrer</button></p></div></form>`);
+<form method="post" action="/admin/login" autocomplete="on">
+${credentials(username)}
+<div class="actions"><button type="submit" class="wide">Se connecter</button></div>
+</form></div></div>`);
 
   /** Valid session → its CSRF token (and a renewed cookie); otherwise answers with the login page. */
   const guard = (req: Request, res: Response, post = false): string | undefined => {
@@ -339,9 +339,9 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
   const hidden = (csrf: string) => `<input type="hidden" name="csrf" value="${esc(csrf)}">`;
 
   app.post("/admin/login", form, (req, res) => {
-    const r = o.checkOwner(req.ip ?? "?", String(req.body?.password ?? ""));
+    const r = o.checkOwner(req.ip ?? "?", String(req.body?.username ?? ""), String(req.body?.password ?? ""));
     if (!r.ok) {
-      send(res, r.wait ? 429 : 401, loginPage(r.wait ? `Trop d'essais. Réessaie dans ${Math.ceil(r.wait / 60)} minute(s).` : "Mot de passe incorrect."));
+      send(res, r.wait ? 429 : 401, loginPage(r.wait ? `Trop d'essais. Réessaie dans ${Math.ceil(r.wait / 60)} minute(s).` : "Utilisateur ou mot de passe incorrect.", String(req.body?.username ?? "")));
       return;
     }
     res.setHeader("Set-Cookie", `${COOKIE}=${sessions.issue()}; Max-Age=${SESSION_SECONDS}; ${cookieFlags}`);
@@ -361,22 +361,24 @@ ${error ? `<p class="err">${esc(error)}</p>` : ""}
     const c = o.connections();
     const t = o.terminal?.load();
     const job = updater.job();
-    send(res, 200, layout("Panneau de gestion du connecteur", `
-<div class="box"><p>Version installée : <strong>${esc(o.version)}</strong> · Node.js ${esc(process.version)} · en marche depuis ${Math.round(process.uptime() / 60)} min</p>
-<p>Assistants autorisés : ${esc((raw.remote?.allowed_redirects ?? ["claude"]).join(", "))}</p>
-<p>Profil d'outils : ${esc(raw.toolsets?.join(", ") ?? "tous les outils")}</p>
-<p>Outils d'écriture : ${raw.write?.enabled ? "activés" : "désactivés"}</p>
-<p>Terminal : ${raw.terminal?.enabled ? "activé" : "désactivé"}${t ? ` · durées en cours : ${t.grants.filter((g) => g.until > Date.now()).length} · lecture sans risque : ${t.safeApproved ? "accordée" : "demandée la 1re fois"}` : ""}</p>
-<p>Connexions : ${c.oauth.length} assistant(s), ${c.keys.length} clé(s) fixe(s)</p>
-${job ? `<p>Dernière mise à jour : ${esc(job.state === "done" ? "réussie" : job.state === "failed" ? "échouée (version précédente remise)" : "en cours")} (${esc(job.started)})</p>` : ""}</div>
-<form method="post" action="/admin/restart">${hidden(csrf)}<button type="submit">Redémarrer le connecteur</button></form>`, csrf));
+    send(res, 200, layout("Tableau de bord", `
+<div class="card"><div class="head">État du connecteur</div><div class="body"><dl class="facts">
+<dt>Version installée</dt><dd><strong>${esc(o.version)}</strong> · Node.js ${esc(process.version)} · en marche depuis ${Math.round(process.uptime() / 60)} min</dd>
+<dt>Assistants autorisés</dt><dd>${esc((raw.remote?.allowed_redirects ?? ["claude"]).join(", "))}</dd>
+<dt>Profil d'outils</dt><dd>${esc(raw.toolsets?.join(", ") ?? "tous les outils")}</dd>
+<dt>Outils d'écriture</dt><dd>${raw.write?.enabled ? "activés" : "désactivés"}</dd>
+<dt>Terminal</dt><dd>${raw.terminal?.enabled ? "activé" : "désactivé"}${t ? ` · durées en cours : ${t.grants.filter((g) => g.until > Date.now()).length} · lecture sans risque : ${t.safeApproved ? "accordée" : "demandée la 1re fois"}` : ""}</dd>
+<dt>Connexions</dt><dd>${c.oauth.length} assistant(s), ${c.keys.length} clé(s) fixe(s)</dd>
+${job ? `<dt>Dernière mise à jour</dt><dd>${esc(job.state === "done" ? "réussie" : job.state === "failed" ? "échouée (version précédente remise)" : "en cours")} (${esc(job.started)})</dd>` : ""}
+</dl></div></div>
+<form method="post" action="/admin/restart">${hidden(csrf)}<button type="submit" class="secondary">Redémarrer le connecteur</button></form>`, csrf, "", "/admin"));
   });
 
   app.post("/admin/restart", form, (req, res) => {
     const csrf = guard(req, res, true);
     if (!csrf) return;
     restart();
-    send(res, 200, layout("Redémarrage demandé", `<div class="box ok"><p>Le connecteur redémarre à la prochaine requête (quelques secondes).</p><p><a href="/admin">Retour</a></p></div>`, csrf));
+    send(res, 200, layout("Redémarrage demandé", `<div class="ok"><p>Le connecteur redémarre à la prochaine requête (quelques secondes).</p><p><a href="/admin">Retour</a></p></div>`, csrf));
   });
 
   // --- settings
@@ -386,29 +388,31 @@ ${job ? `<p>Dernière mise à jour : ${esc(job.state === "done" ? "réussie" : j
     const chk = (on: boolean) => (on ? " checked" : "");
     const ts: string[] = raw.toolsets ?? [];
     return layout("Réglages", `
-${saved ? `<div class="box ok"><p>Enregistré. Le connecteur redémarre pour appliquer les réglages.</p></div>` : ""}
-${errors.length ? `<div class="box warn">${errors.map((e) => `<p class="err">${esc(e)}</p>`).join("")}</div>` : ""}
+${saved ? `<div class="ok"><p>Enregistré. Le connecteur redémarre pour appliquer les réglages.</p></div>` : ""}
+${errors.length ? `<div class="warn">${errors.map((e) => `<p class="err">${esc(e)}</p>`).join("")}</div>` : ""}
 <form method="post" action="/admin/settings">${hidden(csrf)}
 <fieldset><legend>Assistants autorisés</legend>
-${PRESET_NAMES.map((p) => `<label><input type="checkbox" name="redirects" value="${p}"${chk(redirects.includes(p))}> ${p}${p === "all" ? " — tout assistant : seul ton mot de passe arrête un inconnu" : p === "loopback" ? " — programmes sur ton ordinateur" : ""}</label>`).join("")}
+${PRESET_NAMES.map((p) => `<label class="check"><input type="checkbox" name="redirects" value="${p}"${chk(redirects.includes(p))}> ${p}${p === "all" ? " — tout assistant : seul ton mot de passe arrête un inconnu" : p === "loopback" ? " — programmes sur ton ordinateur" : ""}</label>`).join("")}
 <label>Autres adresses de retour (une par ligne)<textarea name="redirects_extra" rows="2">${esc(extra.join("\n"))}</textarea></label></fieldset>
 <fieldset><legend>Accès</legend>
+<label for="ou">Nom d'utilisateur du propriétaire</label><input id="ou" type="text" name="owner_username" value="${esc(raw.remote?.owner_username ?? "")}" placeholder="${esc(o.host ? o.host.split(":")[0] : "")}" autocomplete="off">
+<p class="muted">Demandé avec le mot de passe sur toutes les pages protégées. Vide = l'adresse du connecteur.</p>
 <label>Adresses IP autorisées pour les assistants (une par ligne, vide = toutes)<textarea name="allowed_ips" rows="2">${esc((raw.remote?.allowed_ips ?? []).join("\n"))}</textarea></label>
 <label>Durée du jeton d'accès (minutes) <input type="number" name="access_minutes" min="5" max="1440" value="${Math.round((raw.remote?.access_token_seconds ?? 3600) / 60)}"></label>
 <label>Durée d'une connexion sans utilisation (jours) <input type="number" name="refresh_days" min="1" max="365" value="${Math.round((raw.remote?.refresh_token_seconds ?? 30 * 86400) / 86400)}"></label></fieldset>
 <fieldset><legend>Outils proposés à l'IA</legend><p>Aucun profil coché = tous les outils.</p>
-${Object.keys(TOOLSET_PRESETS).map((p) => `<label><input type="checkbox" name="toolsets" value="${p}"${chk(ts.includes(p))}> ${p}</label>`).join("")}
-<label><input type="checkbox" name="pagination_enabled"${chk(raw.pagination?.enabled !== false)}> Couper les longs résultats en pages</label>
+${Object.keys(TOOLSET_PRESETS).map((p) => `<label class="check"><input type="checkbox" name="toolsets" value="${p}"${chk(ts.includes(p))}> ${p}</label>`).join("")}
+<label class="check"><input type="checkbox" name="pagination_enabled"${chk(raw.pagination?.enabled !== false)}> Couper les longs résultats en pages</label>
 <label>Conservation des pages (minutes) <input type="number" name="pagination_ttl" min="1" max="60" value="${raw.pagination?.ttl_minutes ?? 10}"></label></fieldset>
 <fieldset><legend>Outils d'écriture (v2)</legend>
-<label><input type="checkbox" name="write_enabled"${chk(raw.write?.enabled === true)}> Proposer les outils qui modifient le compte (chaque action demande ton accord sur une page protégée par ton mot de passe ; tout est noté dans l'historique)</label></fieldset>
+<label class="check"><input type="checkbox" name="write_enabled"${chk(raw.write?.enabled === true)}> Proposer les outils qui modifient le compte (chaque action demande ton accord sur une page protégée par ton mot de passe ; tout est noté dans l'historique)</label></fieldset>
 <fieldset><legend>Terminal</legend>
-<label><input type="checkbox" name="terminal_enabled"${chk(raw.terminal?.enabled === true)}> Activer le terminal (chaque commande demande ton accord sur une page protégée par ton mot de passe)</label>
+<label class="check"><input type="checkbox" name="terminal_enabled"${chk(raw.terminal?.enabled === true)}> Activer le terminal (chaque commande demande ton accord sur une page protégée par ton mot de passe)</label>
 <label>Délai maximal d'une commande (secondes) <input type="number" name="terminal_timeout" min="5" max="600" value="${raw.terminal?.timeout_seconds ?? 60}"></label>
 <label>Sortie maximale (Ko) <input type="number" name="terminal_output" min="4" max="512" value="${raw.terminal?.max_output_kb ?? 64}"></label></fieldset>
 <fieldset><legend>Protection du connecteur</legend>
-<label><input type="checkbox" name="connector_ask"${chk(raw.connector_protection?.ask !== false)}> Me demander pour une action qui touche le connecteur (décoché : toujours refusée)</label></fieldset>
-<p>Non modifiables ici : le jeton cPanel et le mot de passe du propriétaire (commande <code>remote-setup</code> dans le Terminal).</p>
+<label class="check"><input type="checkbox" name="connector_ask"${chk(raw.connector_protection?.ask !== false)}> Me demander pour une action qui touche le connecteur (décoché : toujours refusée)</label></fieldset>
+<p>Non modifiables ici : le jeton d'API de l'hébergement et le mot de passe du propriétaire (commande <code>remote-setup</code> dans le Terminal).</p>
 <p><button type="submit">Enregistrer et redémarrer</button></p></form>`, csrf);
   };
 
@@ -459,35 +463,35 @@ ${btn("terminal", "all", "Retirer toutes les autorisations du terminal")}` : ""}
     else if (b.connection === "all") { const ids = o.connections().oauth.map((x) => x.id); ids.forEach((id) => o.revokeConnection(id)); msg = `${ids.length} assistant(s) déconnecté(s).`; }
     else if (typeof b.connection === "string" && /^[A-Za-z0-9_-]{4,64}$/.test(b.connection)) msg = o.revokeConnection(b.connection) ? "Assistant déconnecté." : "Connexion introuvable.";
     else if (typeof b.key === "string" && b.key.length <= 100) msg = o.revokeKey(b.key) ? "Clé retirée." : "Clé introuvable.";
-    send(res, 200, layout("Connexions", `<div class="box ok"><p>${esc(msg)}</p><p><a href="/admin/connections">Retour</a></p></div>`, csrf));
+    send(res, 200, layout("Connexions", `<div class="ok"><p>${esc(msg)}</p><p><a href="/admin/connections">Retour</a></p></div>`, csrf));
   });
 
   // --- update
   const updatePage = (csrf: string, error?: string) => {
     if (!updater.isGit()) {
-      return layout("Mise à jour", `<div class="box warn"><p>Ce connecteur n'a pas été installé avec <code>git clone</code> : mise à jour automatique impossible.</p></div>`, csrf);
+      return layout("Mise à jour", `<div class="warn"><p>Ce connecteur n'a pas été installé avec <code>git clone</code> : mise à jour automatique impossible.</p></div>`, csrf);
     }
     const job = updater.job();
     const c = updater.lastCheck();
     const running = job?.state === "running";
     const jobBox = job
-      ? `<div class="box ${job.state === "failed" ? "warn" : job.state === "done" ? "ok" : ""}"><p><strong>${job.state === "running" ? "Mise à jour en cours…" : job.state === "done" ? "Mise à jour installée : le connecteur redémarre." : "Échec : la version précédente a été remise."}</strong>
+      ? `<div class="${job.state === "failed" ? "danger" : job.state === "done" ? "ok" : "note"}"><p><strong>${job.state === "running" ? "Mise à jour en cours…" : job.state === "done" ? "Mise à jour installée : le connecteur redémarre." : "Échec : la version précédente a été remise."}</strong>
 ${esc(job.from.slice(0, 7))} → ${esc(job.to.slice(0, 7))}, commencée ${esc(job.started)}</p>
 ${job.steps.map((s) => `<p>${s.ok ? "✓" : "✗"} ${esc(s.step)}</p>${s.ok ? "" : `<pre>${esc(s.output)}</pre>`}`).join("")}</div>`
       : "";
     const checkBox = c
       ? c.error
-        ? `<div class="box warn"><p class="err">${esc(c.error)}</p></div>`
+        ? `<div class="warn"><p class="err">${esc(c.error)}</p></div>`
         : c.head === c.target
-          ? `<div class="box ok"><p>À jour (${esc(c.head.slice(0, 7))}, vérifié ${esc(c.checked_at)}).</p></div>`
-          : `<div class="box"><p><strong>${c.commits.length} changement(s) disponible(s)</strong> : ${esc(c.head.slice(0, 7))} → ${esc(c.target.slice(0, 7))} (branche ${esc(c.branch)}, vérifié ${esc(c.checked_at)})</p>
+          ? `<div class="ok"><p>À jour (${esc(c.head.slice(0, 7))}, vérifié ${esc(c.checked_at)}).</p></div>`
+          : `<div class="card"><p><strong>${c.commits.length} changement(s) disponible(s)</strong> : ${esc(c.head.slice(0, 7))} → ${esc(c.target.slice(0, 7))} (branche ${esc(c.branch)}, vérifié ${esc(c.checked_at)})</p>
 <pre>${esc(c.commits.join("\n"))}</pre>${c.changelog.length ? `<p>Nouveautés (CHANGELOG) :</p><pre>${esc(c.changelog.join("\n"))}</pre>` : ""}
 ${c.dirty.length ? `<p class="err">Fichiers modifiés à la main, mise à jour refusée :</p><pre>${esc(c.dirty.join("\n"))}</pre>` : `
-<div class="box warn"><p>Ce code vient du dépôt GitHub du projet. Lis les changements ci-dessus avant d'installer : le connecteur a accès à ton cPanel.</p></div>
+<div class="warn"><p>Ce code vient du dépôt GitHub du projet. Lis les changements ci-dessus avant d'installer : le connecteur a accès à ton hébergement.</p></div>
 <form method="post" action="/admin/update/apply">${hidden(csrf)}<input type="hidden" name="target" value="${esc(c.target)}">
 <button type="submit"${running ? " disabled" : ""}>Installer cette version (${esc(c.target.slice(0, 7))})</button></form>`}</div>`
       : "";
-    return layout("Mise à jour", `${error ? `<div class="box warn"><p class="err">${esc(error)}</p></div>` : ""}${jobBox}
+    return layout("Mise à jour", `${error ? `<div class="warn"><p class="err">${esc(error)}</p></div>` : ""}${jobBox}
 <form method="post" action="/admin/update/check">${hidden(csrf)}<button type="submit"${running ? " disabled" : ""}>Rechercher les mises à jour</button></form>${checkBox}`, csrf,
       running ? `<meta http-equiv="refresh" content="3">` : "");
   };

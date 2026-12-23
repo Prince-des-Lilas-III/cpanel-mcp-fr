@@ -184,6 +184,7 @@ export async function remoteSetup() {
   chmodSync(path, 0o600);
   say("Saved. Restart the application for the change to apply.");
   say(`MCP address to give Claude: ${url}/mcp`);
+  say(`Sign-in on the connector's pages: user name ${new URL(url).hostname} (changeable in the management panel), and the owner password.`);
 }
 
 export function remoteStatus() {

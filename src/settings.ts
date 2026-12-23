@@ -49,6 +49,8 @@ export interface RemoteSettings {
   publicUrl?: string;
   /** scrypt hash of the owner's password, written by `cpanel-mcp-fr remote-setup` */
   passwordHash?: string;
+  /** User name asked with the owner password; default: the connector's host name (e.g. mcp.example.com) */
+  ownerUsername?: string;
   /** Redirect rules a client may register: preset names (see REDIRECT_PRESETS, plus "loopback" and "all"),
    *  exact URIs, or prefixes ending with "*". Default: Claude only. */
   allowedRedirects: string[];
@@ -188,6 +190,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   const pos = (v: unknown) => (Number.isInteger(v) && (v as number) > 0 ? (v as number) : undefined);
   s.remote.publicUrl = str(r.public_url)?.replace(/\/+$/, "");
   s.remote.passwordHash = str(r.owner_password_hash);
+  s.remote.ownerUsername = str(r.owner_username);
   if (Array.isArray(r.allowed_redirects)) {
     s.remote.allowedRedirects = r.allowed_redirects.filter((x: unknown) => typeof x === "string" && x.trim()).map((x: string) => x.trim());
   } else if (Array.isArray(r.allowed_redirect_uris)) {

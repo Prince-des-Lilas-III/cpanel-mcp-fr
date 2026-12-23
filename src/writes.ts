@@ -83,6 +83,7 @@ const callerOf = (extra: any) => String(extra?.authInfo?.clientId ?? "local");
 
 export function registerWriteTools(server: McpServer, ctx: Context, tools: WriteToolDef[], history: ChangeHistory): string[] {
   const names: string[] = [];
+  const who = (id: string) => (id === "local" ? "local" : ctx.clientName?.(id) ?? id);
   for (const t of tools) {
     names.push(t.name);
     server.registerTool(
@@ -113,7 +114,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
             preview = await t.preview(ctx, args);
             const conflicts = preview.target ? await connectorConflicts(ctx, preview.target) : [];
             if (conflicts.length && ctx.settings?.connectorProtection.ask === false) {
-              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "refused", why: "touches the connector (ask = false)", client });
+              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "refused", why: "touches the connector (ask = false)", client: who(client) });
               return text(`Refused: this action concerns the connector itself (${conflicts.join("; ")}), and connector_protection.ask = false.`, true);
             }
             if (ctx.remoteMode) {
@@ -126,7 +127,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
                 kind: conflicts.length ? "connector" : "write",
                 notes: [...(preview.details ?? []), ...conflicts.map((c) => `Connecteur : ${c}`)],
               });
-              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "asked", client });
+              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "asked", client: who(client) });
               return text(JSON.stringify({
                 status: "approval_required",
                 approval_url: store.approvalUrl(ap.id),
@@ -150,7 +151,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
               requestedSchema: { type: "object", properties: { allow: { type: "boolean", title: "Autoriser cette action", default: false } }, required: ["allow"] },
             });
             if (r.action !== "accept" || r.content?.allow !== true) {
-              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "refused", client });
+              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "refused", client: who(client) });
               return text("Refused by the user: nothing was changed.", true);
             }
             how = "approved in the confirmation window";
@@ -160,11 +161,11 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
         }
         try {
           const result = await t.run(ctx, args);
-          history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "done", how, undo: preview.undo, client });
+          history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "done", how, undo: preview.undo, client: who(client) });
           return text(JSON.stringify({ done: preview.summary, approval: how, undo: preview.undo, result }, null, 2));
         } catch (e) {
           const msg = e instanceof CpanelError ? e.message : `Unexpected error: ${(e as Error).message}`;
-          history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "failed", error: msg, how, client });
+          history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "failed", error: msg, how, client: who(client) });
           return text(msg, true);
         }
       }

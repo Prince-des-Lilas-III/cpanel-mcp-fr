@@ -11,6 +11,7 @@
 //   6. Optional IP allow list for /mcp and /token (e.g. Anthropic's egress range).
 //   7. The server's own folder and settings are added to the file deny list.
 import { mountAdmin } from "./admin.js";
+import { credentials, esc, messagePage as uiMessagePage, page } from "./ui.js";
 import { GRANT_CHOICES, type Approval, type TerminalService } from "./terminal.js";
 import express, { NextFunction, Request, Response } from "express";
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
@@ -56,6 +57,16 @@ export function verifyPassword(password: string, stored: string): boolean {
   const actual = scryptSync(password, salt, expected.length, { N, r, p, maxmem: 64 * 1024 * 1024 });
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
+
+/** User name expected with the owner password: the one set, or the connector's host name. */
+export function ownerUser(rs: { ownerUsername?: string; publicUrl?: string }): string {
+  if (rs.ownerUsername) return rs.ownerUsername;
+  try { return rs.publicUrl ? new URL(rs.publicUrl).hostname : ""; } catch { return ""; }
+}
+const sameUser = (rs: { ownerUsername?: string; publicUrl?: string }, given: unknown) => {
+  const want = ownerUser(rs).trim().toLowerCase();
+  return !!want && String(given ?? "").trim().toLowerCase() === want;
+};
 
 // ---------------------------------------------------------------- helpers
 
@@ -123,8 +134,6 @@ export function ipAllowed(ip: string | undefined, ranges: string[]): boolean {
   });
 }
 
-const esc = (s: string) =>
-  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
 function log(msg: string) {
   console.error(`[cpanel-mcp-fr] ${new Date().toISOString()} ${msg}`);
@@ -396,10 +405,12 @@ export class OwnerAuthProvider implements OAuthServerProvider {
       return;
     }
     const password = String(req.body?.password ?? "");
-    if (!this.rs.passwordHash || !password || !verifyPassword(password, this.rs.passwordHash)) {
+    const userOk = sameUser(this.rs, req.body?.username);
+    const pwOk = !!this.rs.passwordHash && !!password && verifyPassword(password, this.rs.passwordHash);
+    if (!userOk || !pwOk) {
       this.recordFail(ip);
-      log(`consent: wrong owner password from ${ip}`);
-      sendPage(res, 401, consentPage(id, p.client, p.params.redirectUri, this.resource.href, "Mot de passe incorrect."));
+      log(`consent: wrong owner user name or password from ${ip}`);
+      sendPage(res, 401, consentPage(id, p.client, p.params.redirectUri, this.resource.href, "Utilisateur ou mot de passe incorrect.", String(req.body?.username ?? "")));
       return;
     }
     this.pending.delete(id);
@@ -510,12 +521,14 @@ export class OwnerAuthProvider implements OAuthServerProvider {
   }
 
   /** Owner password check shared with other pages (terminal approvals): same limits and lockout. */
-  checkOwner(ip: string, password: string): { ok: true } | { ok: false; wait?: number } {
+  checkOwner(ip: string, username: string, password: string): { ok: true } | { ok: false; wait?: number } {
     const wait = this.lockout(ip);
     if (wait) return { ok: false, wait };
-    if (!this.rs.passwordHash || !password || !verifyPassword(password, this.rs.passwordHash)) {
+    const userOk = sameUser(this.rs, username);
+    const pwOk = !!this.rs.passwordHash && !!password && verifyPassword(password, this.rs.passwordHash);
+    if (!userOk || !pwOk) {
       this.recordFail(ip);
-      log(`wrong owner password from ${ip}`);
+      log(`wrong owner user name or password from ${ip}`);
       return { ok: false };
     }
     this.fails.delete(ip);
@@ -579,78 +592,60 @@ function sendPage(res: Response, status: number, html: string) {
     .send(html);
 }
 
-const STYLE = `body{font:16px/1.5 system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;color:#222}
-h1{font-size:1.3rem}.box{border:1px solid #ccc;border-radius:8px;padding:1rem;margin:1rem 0;background:#fafafa}
-.warn{border-color:#d88;background:#fff4f4}.err{color:#b00;font-weight:600}input[type=password]{width:100%;padding:.5rem;font-size:1rem;box-sizing:border-box}
-button{padding:.55rem 1.1rem;font-size:1rem;margin-right:.5rem;cursor:pointer}code{background:#eee;padding:0 .25rem;border-radius:3px}`;
-
-function consentPage(id: string, client: OAuthClientInformationFull, redirectUri: string, resource: string, error?: string): string {
+function consentPage(id: string, client: OAuthClientInformationFull, redirectUri: string, resource: string, error?: string, username = ""): string {
   const target = new URL(redirectUri);
   const host = target.protocol === "https:" || target.protocol === "http:" ? target.host : `${target.protocol}//${target.host}`;
   const loopback = isLoopback(target);
-  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Autoriser l'accès à cPanel</title><style>${STYLE}</style></head><body>
-<h1>Autoriser l'accès à ton cPanel</h1>
-<div class="box">
-<p>Une application qui se présente comme <strong>${esc(client.client_name ?? "sans nom")}</strong> demande à utiliser
-le connecteur <code>${esc(resource)}</code>.</p>
-<p>Après ton accord, l'accès sera renvoyé à : <strong>${esc(host)}</strong></p>
-${loopback ? `<p class="err">Retour vers un programme de cet ordinateur (Claude Code, Gemini CLI, VS Code…) : n'accepte que si tu viens de le lancer toi-même.</p>` : ""}
-</div>
-<div class="box warn"><p><strong>N'accepte que si tu viens toi-même de cliquer sur « Connecter » dans ton assistant IA</strong> (Claude, ChatGPT, Copilot…).
-Si quelqu'un t'a envoyé ce lien, refuse : il obtiendrait l'accès à ton cPanel.</p></div>
+  let here = "";
+  try { here = new URL(resource).host; } catch { /* shown as is */ }
+  return page({ title: "Autoriser un assistant", host: here, width: "narrow" }, `<h1>Autoriser un assistant</h1>
+<div class="card"><div class="head">Demande d'accès</div><div class="body">
+<p style="margin-top:0">Une application qui se présente comme <strong>${esc(client.client_name ?? "sans nom")}</strong> demande l'accès au compte d'hébergement géré par ce connecteur.</p>
+<dl class="facts"><dt>Accès renvoyé à</dt><dd><strong>${esc(host)}</strong></dd></dl>
+${loopback ? `<div class="danger"><p>Retour vers un programme de cet ordinateur (Claude Code, Gemini CLI, VS Code…) : n'accepte que si tu viens de le lancer toi-même.</p></div>` : ""}
+<div class="warn" style="margin-top:1rem"><p><strong>N'accepte que si tu viens toi-même de cliquer sur « Connecter »</strong> dans ton assistant (Claude, ChatGPT, Copilot…). Si quelqu'un t'a envoyé ce lien, refuse : il obtiendrait l'accès.</p></div>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
-<form method="post" action="consent" autocomplete="off">
+<form method="post" action="consent" autocomplete="on">
 <input type="hidden" name="request" value="${esc(id)}">
-<p><label for="pw">Mot de passe du propriétaire du connecteur</label><br>
-<input id="pw" type="password" name="password" autocomplete="current-password" autofocus></p>
-<p><button type="submit" name="action" value="allow">Autoriser</button>
-<button type="submit" name="action" value="deny" formnovalidate>Refuser</button></p>
+${credentials(username)}
+<div class="actions"><button type="submit" name="action" value="allow" class="wide">Autoriser</button>
+<button type="submit" name="action" value="deny" class="secondary wide" formnovalidate>Refuser</button></div>
 </form>
-<p style="color:#666;font-size:.9rem">Accès en lecture seule. Tu pourras le retirer à tout moment avec <code>cpanel-mcp-fr remote-revoke</code>.</p>
-</body></html>`;
+<p class="muted" style="margin-top:1rem">Tu pourras retirer cet accès à tout moment depuis le panneau de gestion (onglet Connexions).</p>
+</div></div>`);
 }
 
-function approvalPage(a: Approval, error?: string): string {
+function approvalPage(a: Approval, host: string, error?: string, username = ""): string {
   const kinds: Record<string, string> = {
-    safe: `<div class="box"><p><strong>Commande de lecture sans risque.</strong> Si tu l'acceptes, les prochaines commandes de ce type
-(lister, lire, afficher des versions…) ne demanderont plus de confirmation. Tu peux revenir là-dessus avec <code>terminal_permissions_revoke</code>.</p></div>`,
-    risky: `<div class="box warn"><p><strong>Cette commande peut modifier ou lire n'importe quel fichier du compte</strong>, y compris le jeton du connecteur.</p></div>
-<p><label for="g">Durée de l'autorisation</label><br><select id="g" name="grant">
+    safe: `<div class="note"><p><strong>Commande de lecture sans risque.</strong> Si tu l'acceptes, les prochaines commandes de ce type (lister, lire, afficher des versions…) ne demanderont plus de confirmation. Tu peux revenir là-dessus dans le panneau de gestion.</p></div>`,
+    risky: `<div class="danger"><p><strong>Cette commande peut modifier ou lire n'importe quel fichier du compte</strong>, y compris le jeton du connecteur.</p></div>
+<label for="g">Durée de l'autorisation</label><select id="g" name="grant">
 <option value="0" selected>Cette commande seulement</option>
 <option value="15">Et les autres commandes de cet assistant pendant 15 minutes</option>
-<option value="60">… pendant 1 heure</option><option value="240">… pendant 4 heures</option><option value="1440">… pendant 24 heures</option></select></p>`,
-    write: `<div class="box"><p><strong>Action d'écriture sur ton compte cPanel</strong>, autorisée pour cette fois seulement.${a.undo ? ` Pour l'annuler ensuite : <code>${esc(a.undo)}</code>.` : ""}</p></div>`,
-    connector: `<div class="box warn"><p><strong>Cette ${a.type === "write" ? "action" : "commande"} touche le connecteur lui-même</strong> (son dossier, son paramétrage ou son domaine).
-Elle peut couper l'accès de l'IA ou affaiblir sa sécurité. Autorisation pour cette commande seulement.</p></div>`,
+<option value="60">… pendant 1 heure</option><option value="240">… pendant 4 heures</option><option value="1440">… pendant 24 heures</option></select>`,
+    write: `<div class="note"><p><strong>Modification de ton compte d'hébergement</strong>, autorisée pour cette fois seulement.${a.undo ? ` Pour l'annuler ensuite : <code>${esc(a.undo)}</code>.` : ""}</p></div>`,
+    connector: `<div class="danger"><p><strong>Cette ${a.type === "write" ? "action" : "commande"} touche le connecteur lui-même</strong> (son dossier, son paramétrage ou son domaine). Elle peut couper l'accès de l'IA ou affaiblir sa sécurité. Autorisation pour cette fois seulement.</p></div>`,
   };
   const left = Math.max(1, Math.round((a.expires - Date.now()) / 60_000));
-  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${a.type === "write" ? "Autoriser une modification" : "Autoriser une commande"}</title><style>${STYLE}pre{white-space:pre-wrap;word-break:break-all;background:#222;color:#eee;padding:.75rem;border-radius:6px}</style></head><body>
-<h1>${a.type === "write" ? "Autoriser une modification de ton compte" : "Autoriser une commande sur ton serveur"}</h1>
-<div class="box">
-<p><strong>${esc(a.clientName)}</strong> demande ${a.type === "write" ? `l'action <code>${esc(a.tool ?? "")}</code>` : "à lancer"} :</p>
+  const title = a.type === "write" ? "Autoriser une modification" : "Autoriser une commande";
+  return page({ title, host, width: "medium" }, `<h1>${title}</h1>
+<div class="card"><div class="head">${a.type === "write" ? "Modification demandée" : "Commande demandée"}</div><div class="body">
+<p style="margin-top:0"><strong>${esc(a.clientName)}</strong> demande ${a.type === "write" ? `l'action <code>${esc(a.tool ?? "")}</code>` : "à lancer"} :</p>
 <pre>${esc(a.command)}</pre>
-${a.type === "write" ? "" : `<p>Dans le dossier : <code>${esc(a.cwd)}</code></p>`}
-<p>Raison donnée par l'IA (non vérifiée) : ${esc(a.reason)}</p>
-${a.notes.length ? `<p>À savoir :</p><ul>${a.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
-</div>
-<form method="post" action="${esc(a.id)}" autocomplete="off">
+<dl class="facts">${a.type === "write" ? "" : `<dt>Dossier</dt><dd><code>${esc(a.cwd)}</code></dd>`}<dt>Raison donnée par l'IA</dt><dd>${esc(a.reason)} <span class="muted">(non vérifiée)</span></dd></dl>
+${a.notes.length ? `<h2>À savoir</h2><ul>${a.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+<form method="post" action="${esc(a.id)}" autocomplete="on">
 ${kinds[a.kind] ?? ""}
-<div class="box warn"><p>N'accepte que si tu viens de demander cette action à ton assistant, et si la commande correspond. Demande valable encore ${left} min.</p></div>
+<div class="warn" style="margin-top:1rem"><p>N'accepte que si tu viens de demander cette action à ton assistant et si elle correspond. Demande valable encore ${left} min.</p></div>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
-<p><label for="pw">Mot de passe du propriétaire du connecteur</label><br>
-<input id="pw" type="password" name="password" autocomplete="current-password" autofocus></p>
-<p><button type="submit" name="action" value="allow">Autoriser</button>
-<button type="submit" name="action" value="deny" formnovalidate>Refuser</button></p>
+${credentials(username)}
+<div class="actions"><button type="submit" name="action" value="allow">Autoriser</button>
+<button type="submit" name="action" value="deny" class="secondary" formnovalidate>Refuser</button></div>
 </form>
-</body></html>`;
+</div></div>`);
 }
 
-function messagePage(title: string, text: string): string {
-  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>${esc(title)}</title><style>${STYLE}</style></head>
-<body><h1>${esc(title)}</h1><p>${esc(text)}</p></body></html>`;
-}
+const messagePage = (title: string, text: string) => uiMessagePage(title, text);
 
 // ---------------------------------------------------------------- app
 
@@ -755,7 +750,8 @@ export function createRemoteApp({ rs, state, makeServer, terminal, approvals = t
       ...admin,
       stateDir: dirname(rs.statePath),
       secure: base.protocol === "https:",
-      checkOwner: (ip, pw) => provider.checkOwner(ip, pw),
+      checkOwner: (ip, user, pw) => provider.checkOwner(ip, user, pw),
+      host: base.host,
       connections: () => state.connections(),
       revokeConnection: (id) => state.revokeConnection(id),
       revokeKey: (name) => state.revokeKey(name),
@@ -774,7 +770,7 @@ export function createRemoteApp({ rs, state, makeServer, terminal, approvals = t
         sendPage(res, 404, messagePage("Demande introuvable", "Cette demande a expiré, a déjà été traitée ou n'existe pas. Redemande à ton assistant."));
         return;
       }
-      sendPage(res, 200, approvalPage(a));
+      sendPage(res, 200, approvalPage(a, base.host));
     });
     app.post("/approve/:id", express.urlencoded({ extended: false, limit: "4kb" }), (req: Request, res: Response) => {
       const id = String(req.params.id);
@@ -788,10 +784,10 @@ export function createRemoteApp({ rs, state, makeServer, terminal, approvals = t
         sendPage(res, 200, messagePage("Commande refusée", "Rien n'a été lancé. Tu peux fermer cette page."));
         return;
       }
-      const check = provider.checkOwner(req.ip ?? "?", String(req.body?.password ?? ""));
+      const check = provider.checkOwner(req.ip ?? "?", String(req.body?.username ?? ""), String(req.body?.password ?? ""));
       if (!check.ok) {
         if (check.wait) sendPage(res, 429, messagePage("Trop d'essais", `Trop de mots de passe incorrects. Réessaie dans ${Math.ceil(check.wait / 60)} minute(s).`));
-        else sendPage(res, 401, approvalPage(a, "Mot de passe incorrect."));
+        else sendPage(res, 401, approvalPage(a, base.host, "Utilisateur ou mot de passe incorrect.", String(req.body?.username ?? "")));
         return;
       }
       const minutes = Number(req.body?.grant ?? 0);

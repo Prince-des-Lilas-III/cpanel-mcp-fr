@@ -845,6 +845,12 @@ Une action qui touche le connecteur lui-même le signale dans la même confirmat
 
 Premier outil : `cron_email_set`. Les autres arrivent par petits groupes, dans l'ordre du document de planification.
 
+### Identifiants des pages du connecteur
+
+La page d'autorisation des assistants, les pages de confirmation (terminal, écritures) et le panneau de gestion demandent tous deux champs : **Utilisateur** et **Mot de passe**. L'utilisateur est par défaut l'adresse du connecteur (par exemple `mcp.example.com`) ; il se change dans le panneau (Réglages › Accès) ou avec `"remote": { "owner_username": "…" }`. Le mot de passe est celui du propriétaire, choisi avec `remote-setup` — jamais celui de l'hébergement. Un mauvais utilisateur compte comme un mauvais mot de passe pour le blocage après plusieurs essais. Les deux champs sont reconnus par les gestionnaires de mots de passe.
+
+Les pages reprennent une charte sobre (barre latérale bleu nuit, fond crème, boutons orange), sans logo ni nom de produit, et rappellent en bas de page de ne jamais y taper le mot de passe de l'hébergement.
+
 ### Panneau de gestion
 
 En mode distant, le connecteur a un panneau à l'adresse `https://mcp.example.com/admin`. **Rien n'y est visible sans le mot de passe du propriétaire** : sans session, chaque page n'affiche que la demande de mot de passe (mêmes limites d'essais que la page d'autorisation). La session dure 30 minutes (cookie `HttpOnly`, `Secure`, `SameSite=Strict`), chaque formulaire porte un jeton anti-falsification, et la page ne contient aucun script.

@@ -149,12 +149,13 @@ test("approval page: owner password required, wrong password refused, duration c
   assert.match(page, /rm -rf &lt;tmp&gt;/, "command shown, escaped");
   assert.match(page, /non vérifiée/);
   const post = (body) => fetch(`${base}/approve/${ap.id}`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(body).toString() });
-  assert.equal((await post({ action: "allow", password: "wrong", grant: "60" })).status, 401);
+  assert.equal((await post({ action: "allow", username: "localhost", password: "wrong", grant: "60" })).status, 401);
+  assert.equal((await post({ action: "allow", username: "nobody", password: "motdepasse-long-1", grant: "60" })).status, 401, "wrong user name");
   assert.equal(env.svc.getApproval(ap.id).status, "pending");
-  assert.equal((await post({ action: "allow", password: "motdepasse-long-1", grant: "60" })).status, 200);
+  assert.equal((await post({ action: "allow", username: "localhost", password: "motdepasse-long-1", grant: "60" })).status, 200);
   assert.equal(env.svc.getApproval(ap.id).status, "approved");
   assert.ok(env.svc.grantUntil("c1") - Date.now() > 59 * 60_000);
-  assert.equal((await post({ action: "allow", password: "motdepasse-long-1" })).status, 404, "a decided request cannot be decided again");
+  assert.equal((await post({ action: "allow", username: "localhost", password: "motdepasse-long-1" })).status, 404, "a decided request cannot be decided again");
   assert.equal((await fetch(`${base}/approve/not-a-real-id-xxxxxxxxxxxx`)).status, 404);
   await new Promise((r) => http.close(r));
 });

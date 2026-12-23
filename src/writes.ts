@@ -293,10 +293,13 @@ export const WRITE_TOOLS: WriteToolDef[] = [
 
 // ---------------------------------------------------------------- level 1, group 1: files
 
+/** cPanel's "no such file" answers, in English and in French ("Le fichier « x » n’est pas disponible."). */
+export const NOT_THERE = /does not exist|doesn.t exist|no such|not found|not available|cannot stat|n.existe pas|n.est pas disponible|introuvable|aucun fichier/i;
+
 /** File or folder information, or null if it does not exist. */
 async function infoOf(ctx: Context, abs: string): Promise<any | null> {
   try { return (await ctx.client.uapi("Fileman", "get_file_information", { path: abs, include_permissions: 1 })).data ?? null; }
-  catch (e) { if (e instanceof CpanelError && /exist|no such|not found|aucun|introuvable/i.test(e.message)) return null; throw e; }
+  catch (e) { if (e instanceof CpanelError && NOT_THERE.test(e.message)) return null; throw e; }
 }
 const refuse = (m: string) => new CpanelError(m, "api");
 const NAME = z.string().trim().min(1).max(255).refine((n) => !/[\/\0]/.test(n) && n !== "." && n !== "..", "a name, without / ");

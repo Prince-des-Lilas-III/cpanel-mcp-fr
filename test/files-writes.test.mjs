@@ -41,7 +41,7 @@ function fakeFs({ oldCpanel = false } = {}) {
       "Variables/get_user_information": () => ok({ user: "demo", home: H }),
       "Features/list_features": () => ok({ filemanager: 1 }),
       "Fileman/list_files": () => ok([]),
-      "Fileman/get_file_information": () => { const e = fs.get(q.get("path")); return e ? ok({ type: e.type, nicemode: e.mode, size: (e.content ?? "").length, path: q.get("path") }) : ko("The file does not exist."); },
+      "Fileman/get_file_information": () => { const e = fs.get(q.get("path")); return e ? ok({ type: e.type, nicemode: e.mode, size: (e.content ?? "").length, path: q.get("path") }) : ko(q.get("path").includes("fr-") ? "Le fichier « fr-x » n’est pas disponible." : "The file does not exist."); },
       "Fileman/get_file_content": () => ok({ content: "" }),
       "Fileman/save_file_content": () => { fs.set(`${q.get("dir")}/${q.get("file")}`, { type: "file", mode: "0644", content: q.get("content") ?? "" }); return ok({ path: `${q.get("dir")}/${q.get("file")}` }); },
       "Fileman/rename_file": () => { if (oldCpanel) return ko("Unknown function “rename_file”"); const a = q.get("source"), b = q.get("destination"); if (fs.has(b)) return ko("The destination already exists."); fs.set(b, fs.get(a)); fs.delete(a); return ok({ src: a, dest: b }); },
@@ -169,4 +169,13 @@ test("branch switches: files/permissions off removes only that tool", async () =
   const n = await c.names();
   assert.ok(!n.includes("files_permissions_set"));
   assert.ok(n.includes("files_rename") && n.includes("files_create"));
+});
+
+test("a French cPanel's \"not available\" answer means the file is not there", async () => {
+  const { NOT_THERE } = await import("../dist/writes.js");
+  for (const m of ["Le fichier « test-mcp » n’est pas disponible.", "Le fichier n'existe pas.", "The file does not exist.", "No such file or directory", "Fichier introuvable"]) assert.match(m, NOT_THERE, m);
+  assert.doesNotMatch("Permission denied", NOT_THERE);
+  const c = await connect();
+  const r = await c.call("files_folder_create", { path: "fr-dossier" });
+  assert.equal(r.error, false, r.text);
 });

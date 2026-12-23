@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.31.1 — 2026-12-23
+
+### Fixed
+- File write tools on a cPanel in French: "Le fichier « … » n’est pas disponible." is now understood as "nothing there" (it stopped `files_folder_create`, `files_create`, `files_rename` and `files_trash_restore` on the first real test).
+
 ## 0.31.0 — 2026-12-23
 
 Level 1, group 1 of the planning document: file write tools (each action approved by the user, written to the history, refused before asking when outside the working folder or touching the connector).

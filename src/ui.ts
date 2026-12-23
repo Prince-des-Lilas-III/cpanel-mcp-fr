@@ -75,6 +75,10 @@ dl.facts dt{font-weight:600;font-size:.85rem}dl.facts dd{margin:0}
 .muted{color:var(--muted);font-size:.84rem}
 .foot{color:var(--muted);font-size:.78rem;margin-top:2rem}
 .solo .foot{max-width:40rem;margin:2rem auto 1.5rem;padding:0 1.1rem}
+.md{background:#fff;border:1px solid var(--line);border-radius:4px;padding:.4rem 1.1rem .8rem;margin:.6rem 0 1rem;max-height:32rem;overflow:auto}
+.md h3{font-size:1.15rem;font-weight:500;margin:1rem 0 .3rem;padding-bottom:.25rem;border-bottom:1px solid var(--line)}
+.md h4{font-size:.95rem;font-weight:600;margin:.8rem 0 .25rem;color:var(--accent-d)}
+.md ul{margin:.2rem 0 .5rem;padding-left:1.3rem}.md li{margin:.2rem 0}.md p{margin:.4rem 0}
 @media (max-width:760px){.shell{grid-template-columns:1fr}.side{padding:1rem}.brand{padding-bottom:.8rem}
 .side nav{flex-direction:row;flex-wrap:wrap}.side nav a,.side nav button{width:auto;padding:.5rem .75rem}.side nav .sep{display:none}
 .content{padding:1.3rem 1rem 2rem}h1{font-size:1.6rem}}
@@ -120,4 +124,35 @@ export function credentials(username = "", focus = true): string {
 /** Message page (expired request, done…). */
 export function messagePage(title: string, text: string, host?: string, kind: "note" | "ok" | "danger" = "note"): string {
   return page({ title, host, width: "medium" }, `<h1>${esc(title)}</h1><div class="${kind}"><p>${esc(text)}</p></div>`);
+}
+
+/**
+ * Small Markdown renderer for the CHANGELOG shown before an update. The text comes from the repository, so it is
+ * escaped first, then only a few marks become HTML: headings, lists, paragraphs, `code`, **bold**, *italics*.
+ * Links stay text (label and address shown, nothing clickable): nothing in the file can add a tag or a script.
+ */
+export function renderMarkdown(lines: string[]): string {
+  const inline = (t: string) =>
+    esc(t)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1 ($2)");
+  const out: string[] = [];
+  let list = false, para: string[] = [];
+  const flushPara = () => { if (para.length) { out.push(`<p>${para.join(" ")}</p>`); para = []; } };
+  const closeList = () => { if (list) { out.push("</ul>"); list = false; } };
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, "");
+    const h = /^(#{1,4})\s+(.*)$/.exec(line);
+    const li = /^\s*[-*+]\s+(.*)$/.exec(line);
+    if (!line.trim()) { flushPara(); closeList(); continue; }
+    if (h) { flushPara(); closeList(); out.push(h[1].length <= 2 ? `<h3>${inline(h[2])}</h3>` : `<h4>${inline(h[2])}</h4>`); continue; }
+    if (li) { flushPara(); if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${inline(li[1])}</li>`); continue; }
+    if (list && /^\s{2,}\S/.test(raw)) { out[out.length - 1] = out[out.length - 1].replace(/<\/li>$/, ` ${inline(line.trim())}</li>`); continue; }
+    closeList();
+    para.push(inline(line.trim()));
+  }
+  flushPara(); closeList();
+  return `<div class="md">${out.join("\n")}</div>`;
 }

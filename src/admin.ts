@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import express, { type Express, type Request, type Response } from "express";
 import { REDIRECT_PRESETS, SPECIAL_REDIRECTS, updateSettingsFile } from "./settings.js";
 import { TOOLSET_PRESETS } from "./toolsets.js";
-import { credentials, esc, page } from "./ui.js";
+import { credentials, esc, page, renderMarkdown } from "./ui.js";
 
 export interface AdminOptions {
   settingsPath: string;
@@ -484,15 +484,15 @@ ${job.steps.map((s) => `<p>${s.ok ? "✓" : "✗"} ${esc(s.step)}</p>${s.ok ? ""
         ? `<div class="warn"><p class="err">${esc(c.error)}</p></div>`
         : c.head === c.target
           ? `<div class="ok"><p>À jour (${esc(c.head.slice(0, 7))}, vérifié ${esc(c.checked_at)}).</p></div>`
-          : `<div class="card"><p><strong>${c.commits.length} changement(s) disponible(s)</strong> : ${esc(c.head.slice(0, 7))} → ${esc(c.target.slice(0, 7))} (branche ${esc(c.branch)}, vérifié ${esc(c.checked_at)})</p>
-<pre>${esc(c.commits.join("\n"))}</pre>${c.changelog.length ? `<p>Nouveautés (CHANGELOG) :</p><pre>${esc(c.changelog.join("\n"))}</pre>` : ""}
+          : `<div class="card" style="margin-top:1.2rem"><div class="head">Version disponible</div><div class="body"><p style="margin-top:0"><strong>${c.commits.length} changement(s) disponible(s)</strong> : ${esc(c.head.slice(0, 7))} → ${esc(c.target.slice(0, 7))} (branche ${esc(c.branch)}, vérifié ${esc(c.checked_at)})</p>
+<pre>${esc(c.commits.join("\n"))}</pre>${c.changelog.length ? `<h2>Nouveautés</h2>${renderMarkdown(c.changelog)}` : ""}
 ${c.dirty.length ? `<p class="err">Fichiers modifiés à la main, mise à jour refusée :</p><pre>${esc(c.dirty.join("\n"))}</pre>` : `
 <div class="warn"><p>Ce code vient du dépôt GitHub du projet. Lis les changements ci-dessus avant d'installer : le connecteur a accès à ton hébergement.</p></div>
 <form method="post" action="/admin/update/apply">${hidden(csrf)}<input type="hidden" name="target" value="${esc(c.target)}">
-<button type="submit"${running ? " disabled" : ""}>Installer cette version (${esc(c.target.slice(0, 7))})</button></form>`}</div>`
+<button type="submit"${running ? " disabled" : ""}>Installer cette version (${esc(c.target.slice(0, 7))})</button></form>`}</div></div>`
       : "";
     return layout("Mise à jour", `${error ? `<div class="warn"><p class="err">${esc(error)}</p></div>` : ""}${jobBox}
-<form method="post" action="/admin/update/check">${hidden(csrf)}<button type="submit"${running ? " disabled" : ""}>Rechercher les mises à jour</button></form>${checkBox}`, csrf,
+<form method="post" action="/admin/update/check">${hidden(csrf)}<button type="submit" class="secondary"${running ? " disabled" : ""}>Rechercher les mises à jour</button></form>${checkBox}`, csrf,
       running ? `<meta http-equiv="refresh" content="3">` : "");
   };
 

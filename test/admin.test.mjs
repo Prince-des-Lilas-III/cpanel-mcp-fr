@@ -170,3 +170,15 @@ test("update: a failed build goes back to the previous version, no restart; hand
   assert.deepEqual(c2.dirty, ["M CHANGELOG.md"]);
   assert.match(u.apply(c2.target) ?? "", /changed by hand/);
 });
+
+test("CHANGELOG shown before an update: Markdown rendered, nothing injectable", async () => {
+  const { renderMarkdown } = await import("../dist/ui.js");
+  const html = renderMarkdown(["## 1.2.0 — 2026-12-23", "", "### Added", "- New `tool_x` with **care**", "  continued line", "- Link [docs](javascript:alert(1)) <script>alert(1)</script>", "", "Plain *text* <img src=x onerror=alert(1)>"]);
+  assert.match(html, /<h3>1\.2\.0 — 2026-12-23<\/h3>/);
+  assert.match(html, /<h4>Added<\/h4>/);
+  assert.match(html, /<li>New <code>tool_x<\/code> with <strong>care<\/strong> continued line<\/li>/);
+  assert.match(html, /<em>text<\/em>/);
+  assert.ok(!/<script|<img|<a |href=/i.test(html), html);
+  assert.match(html, /&lt;script&gt;/);
+  assert.match(html, /docs \(javascript:alert\(1\)\)/, "links stay plain text");
+});

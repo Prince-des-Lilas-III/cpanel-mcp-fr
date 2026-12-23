@@ -190,6 +190,17 @@ case "$APP_STATE" in
      fi ;;
 esac
 [ -f "$VENV/bin/activate" ] || die "Node.js environment not found in $VENV."
+# CloudLinux keeps the modules in the application's environment: node_modules must be a link to it.
+# A real folder (left by a deleted application, or a manual npm install) blocks the install.
+NM="$APP_ROOT/node_modules"
+if [ -e "$NM" ] && [ ! -L "$NM" ]; then
+  rm -rf "$NM" && ok "old node_modules folder removed (dependencies only, reinstalled below)"
+fi
+if [ ! -L "$NM" ]; then
+  cloudlinux-selector install-modules --json --interpreter nodejs --app-root "$APP_ROOT_NAME" >/dev/null 2>&1 \
+    || warn "Setup Node.js App could not install the modules (Run NPM Install): trying npm directly"
+  [ -L "$NM" ] && ok "node_modules linked to the application's environment"
+fi
 # shellcheck disable=SC1091
 ( set +u; source "$VENV/bin/activate"; cd "$APP_ROOT" && npm install --include=dev --no-audit --no-fund --loglevel=error && npm run build --silent ) \
   || die "Install or build failed (see above)."

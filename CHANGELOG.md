@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.27.4 — 2026-12-23
+
+### Fixed
+- `install-cpanel.sh`: a real `node_modules` folder left in the code folder (after deleting the application in Setup Node.js App) blocked the install on CloudLinux. The script removes it (dependencies only) and lets Setup Node.js App link `node_modules` to the application's environment again before installing.
+
 ## 0.27.3 — 2026-12-23
 
 ### Fixed

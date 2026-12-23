@@ -245,3 +245,23 @@ test("session: pushed back at each page, back to the same page after signing in,
     assert.match(late.text, /name="next" value="\/admin\/update"/);
   } finally { await a.close(); }
 });
+
+test("update progress bar: weighted steps, running step, done = 100 %, failed shown in red", async () => {
+  const { updateProgress } = await import("../dist/admin.js");
+  const base = { from: "a".repeat(40), to: "b".repeat(40), started: "2026-12-23T00:00:00Z" };
+  const ok = (step) => ({ step, ok: true, output: "" });
+  const start = updateProgress({ ...base, state: "running", steps: [], current: "git: same commit as shown?" });
+  assert.equal(start.steps[0].state, "running");
+  assert.ok(start.percent >= 0 && start.percent < 5);
+  const npm = updateProgress({ ...base, state: "running", steps: [ok("git: same commit as shown?"), ok("git: put back the files npm rewrites"), ok("git: install the version")], current: "npm install" });
+  assert.deepEqual(npm.steps.map((x) => x.state), ["done", "done", "done", "running", "waiting", "waiting"]);
+  assert.ok(npm.percent > 15 && npm.percent < 50, String(npm.percent));
+  const build = updateProgress({ ...base, state: "running", steps: [ok("git: same commit as shown?"), ok("git: put back the files npm rewrites"), ok("git: install the version"), ok("npm install")], current: "build" });
+  assert.ok(build.percent > npm.percent && build.percent < 100);
+  const done = updateProgress({ ...base, state: "done", steps: ["git: same commit as shown?", "git: put back the files npm rewrites", "git: install the version", "npm install", "build"].map(ok) });
+  assert.equal(done.percent, 100);
+  assert.ok(done.steps.every((x) => x.state === "done"));
+  const failed = updateProgress({ ...base, state: "failed", steps: [ok("git: same commit as shown?"), ok("git: put back the files npm rewrites"), ok("git: install the version"), { step: "npm install", ok: false, output: "E" }] });
+  assert.equal(failed.steps[3].state, "failed");
+  assert.ok(failed.percent < 100);
+});

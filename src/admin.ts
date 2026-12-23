@@ -175,6 +175,44 @@ interface UpdateJob {
   started: string;
   finished?: string;
   steps: { step: string; ok: boolean; output: string }[];
+  /** Step running now (shown in the progress bar) */
+  current?: string;
+}
+
+/** Steps of an update, with their share of the progress bar (npm install is the long one) and their French name. */
+export const UPDATE_STEPS: { step: string; weight: number; label: string }[] = [
+  { step: "git: same commit as shown?", weight: 4, label: "Vérification de la version" },
+  { step: "git: put back the files npm rewrites", weight: 3, label: "Préparation des fichiers" },
+  { step: "git: install the version", weight: 8, label: "Installation du code" },
+  { step: "npm install", weight: 55, label: "Installation des dépendances" },
+  { step: "build", weight: 25, label: "Compilation" },
+  { step: "restart", weight: 5, label: "Redémarrage du connecteur" },
+];
+
+const ROLLBACK_LABELS: Record<string, string> = {
+  "back to the previous version": "Retour à la version précédente",
+  "npm install (previous version)": "Dépendances de la version précédente",
+  "build (previous version)": "Compilation de la version précédente",
+};
+export const stepLabel = (step: string) => UPDATE_STEPS.find((u) => u.step === step)?.label ?? ROLLBACK_LABELS[step] ?? step;
+
+/** Progress of an update job: percent, and each step done / running / waiting / failed. */
+export function updateProgress(job: UpdateJob): { percent: number; steps: { label: string; state: "done" | "running" | "waiting" | "failed" }[] } {
+  let percent = 0;
+  const steps = UPDATE_STEPS.map((u) => {
+    const done = job.steps.find((x) => x.step === u.step);
+    if (u.step === "restart") {
+      if (job.state === "done") { percent += u.weight; return { label: u.label, state: "done" as const }; }
+      return { label: u.label, state: "waiting" as const };
+    }
+    if (done) {
+      if (done.ok) { percent += u.weight; return { label: u.label, state: "done" as const }; }
+      return { label: u.label, state: "failed" as const };
+    }
+    if (job.state === "running" && job.current === u.step) { percent += u.weight / 3; return { label: u.label, state: "running" as const }; }
+    return { label: u.label, state: "waiting" as const };
+  });
+  return { percent: job.state === "done" ? 100 : Math.min(99, Math.round(percent)), steps };
 }
 
 function run(cmd: string, args: string[], cwd: string, timeoutMs = 300_000): Promise<{ code: number | null; out: string }> {
@@ -256,7 +294,10 @@ export class Updater {
 
   private async runJob(job: UpdateJob) {
     const step = async (name: string, cmd: string, args: string[]) => {
+      job.current = name;
+      this.write(this.jobPath, job);
       const r = await run(cmd, args, this.appRoot);
+      job.current = undefined;
       job.steps.push({ step: name, ok: r.code === 0, output: r.out.trim().slice(-3000) });
       this.write(this.jobPath, job);
       return r.code === 0;
@@ -775,10 +816,17 @@ ${rightsBlock({
     const job = updater.job();
     const c = updater.lastCheck();
     const running = job?.state === "running";
-    const jobBox = job
-      ? `<div class="${job.state === "failed" ? "danger" : job.state === "done" ? "ok" : "note"}"><p><strong>${job.state === "running" ? "Mise à jour en cours…" : job.state === "done" ? "Mise à jour installée : le connecteur redémarre." : "Échec : la version précédente a été remise."}</strong>
-${esc(job.from.slice(0, 7))} → ${esc(job.to.slice(0, 7))}, commencée ${esc(job.started)}</p>
-${job.steps.map((s) => `<p>${s.ok ? "✓" : "✗"} ${esc(s.step)}</p>${s.ok ? "" : `<pre>${esc(s.output)}</pre>`}`).join("")}</div>`
+    const prog = job ? updateProgress(job) : undefined;
+    const icon = { done: "✓", running: "●", waiting: "○", failed: "✗" } as const;
+    const jobBox = job && prog
+      ? `<div class="card upd"><div class="head">${job.state === "running" ? "Mise à jour en cours…" : job.state === "done" ? "Mise à jour installée" : "Échec de la mise à jour"}</div><div class="body">
+<p class="muted" style="margin-top:0">${esc(job.from.slice(0, 7))} → ${esc(job.to.slice(0, 7))}, commencée ${esc(job.started)}</p>
+<div class="progress ${job.state}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${prog.percent}"><span style="width:${prog.percent}%"></span></div>
+<p class="pct">${prog.percent} %${job.state === "running" ? " — la page se met à jour toute seule" : job.state === "done" ? " — le connecteur redémarre, recharge la page dans quelques secondes" : " — la version précédente a été remise"}</p>
+<ul class="steps">${prog.steps.map((x) => `<li class="${x.state}"><span class="ic">${icon[x.state]}</span>${esc(x.label)}${x.state === "running" ? " <span class=\"muted\">en cours…</span>" : ""}</li>`).join("")}</ul>
+${job.steps.filter((x) => !x.ok).map((x) => `<p class="err">✗ ${esc(stepLabel(x.step))} : erreur</p><pre>${esc(x.output)}</pre>`).join("")}
+${job.state === "failed" && job.steps.some((x) => x.step in ROLLBACK_LABELS) ? `<h3 style="font-size:.95rem;margin:1rem 0 .3rem">Retour arrière</h3><ul class="steps">${job.steps.filter((x) => x.step in ROLLBACK_LABELS).map((x) => `<li class="${x.ok ? "done" : "failed"}"><span class="ic">${x.ok ? "✓" : "✗"}</span>${esc(stepLabel(x.step))}</li>`).join("")}</ul>` : ""}
+</div></div>`
       : "";
     const checkBox = c
       ? c.error
@@ -794,7 +842,8 @@ ${c.dirty.length ? `<p class="err">Fichiers modifiés à la main, mise à jour r
       : "";
     return layout("Mise à jour", `${error ? `<div class="warn"><p class="err">${esc(error)}</p></div>` : ""}${jobBox}
 <form method="post" action="/admin/update/check">${hidden(csrf)}<button type="submit" class="secondary"${running ? " disabled" : ""}>Rechercher les mises à jour</button></form>${checkBox}`, csrf,
-      running ? `<meta http-equiv="refresh" content="3">` : "");
+      // Refreshed while it runs, and for a short while after (the connector restarts).
+      running ? `<meta http-equiv="refresh" content="3">` : job?.state === "done" && job.finished && Date.now() - Date.parse(job.finished) < 90_000 ? `<meta http-equiv="refresh" content="5">` : "");
   };
 
   app.get("/admin/update", (req, res) => {

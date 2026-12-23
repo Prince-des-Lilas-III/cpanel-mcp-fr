@@ -135,6 +135,18 @@ details.branch:has(>summary input:not(:checked)) .bbody,
 .sub:has(>.switch input:not(:checked)) .chips{opacity:.42;filter:grayscale(1)}
 .rights:has(.sw-write input:not(:checked)) .chip.w,
 .rights:has(.sw-terminal input:not(:checked)) .chip.t{opacity:.42;filter:grayscale(1)}
+.progress{height:14px;border-radius:7px;background:#e6e9ee;overflow:hidden;margin:.6rem 0 .3rem}
+.progress>span{display:block;height:100%;background:var(--accent);border-radius:7px;transition:width .6s}
+.progress.running>span{background-image:linear-gradient(45deg,rgba(255,255,255,.28) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.28) 50%,rgba(255,255,255,.28) 75%,transparent 75%);background-size:18px 18px;animation:stripes 1s linear infinite}
+.progress.done>span{background:#2e9e57}.progress.failed>span{background:var(--red)}
+@keyframes stripes{from{background-position:0 0}to{background-position:18px 0}}
+@media (prefers-reduced-motion:reduce){.progress.running>span{animation:none}}
+.pct{font-weight:600;font-size:.9rem;margin:.2rem 0 .8rem}
+ul.steps{list-style:none;padding:0;margin:0}
+ul.steps li{display:flex;gap:.6rem;align-items:center;padding:.3rem 0;font-size:.92rem}
+ul.steps .ic{width:1.2rem;text-align:center;font-weight:700}
+ul.steps li.done .ic{color:#2e9e57}ul.steps li.running .ic{color:var(--accent)}ul.steps li.failed .ic{color:var(--red)}
+ul.steps li.waiting{color:var(--muted)}
 @media (max-width:760px){.shell{grid-template-columns:1fr}.side{padding:1rem}.brand{padding-bottom:.8rem}
 .side nav{flex-direction:row;flex-wrap:wrap}.side nav a,.side nav button{width:auto;padding:.5rem .75rem}.side nav .sep{display:none}
 .content{padding:1.3rem 1rem 2rem}h1{font-size:1.6rem}}

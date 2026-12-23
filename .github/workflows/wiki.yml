@@ -1,0 +1,46 @@
+name: Wiki
+
+# Copies README.md and docs/ to the GitHub wiki. The wiki is a copy: edit docs/, not the wiki pages.
+on:
+  push:
+    branches: [main]
+    paths:
+      - README.md
+      - "docs/**"
+      - .github/scripts/build-wiki.mjs
+      - .github/workflows/wiki.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write # needed to push to the wiki
+
+concurrency:
+  group: wiki
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node .github/scripts/build-wiki.mjs "$RUNNER_TEMP/pages"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git
+          git clone "https://github.com/$GITHUB_REPOSITORY.wiki.git" "$RUNNER_TEMP/wiki"
+          cd "$RUNNER_TEMP/wiki"
+          rm -f -- *.md
+          cp "$RUNNER_TEMP"/pages/*.md .
+          git add -A
+          if git diff --cached --quiet; then echo "Wiki already up to date"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Documentation from ${GITHUB_SHA::7}"
+          git push

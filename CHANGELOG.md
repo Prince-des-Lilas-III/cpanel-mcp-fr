@@ -9,6 +9,9 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 - Documentation split into pages in `docs/en` and `docs/fr`; the README keeps the presentation, a quick start and the security notes.
 - Moved: `README.fr.md` and `config.example.json` to `docs/`, `SECURITY.md` to `.github/`. No change in the code.
 
+### Added
+- The GitHub wiki is a copy of `README.md` and `docs/`, updated at each change on `main` (`.github/workflows/wiki.yml`). Edit `docs/`, not the wiki.
+
 ## 0.33.1 — 2026-12-23
 
 Documentation and CI fixes (no change in behaviour).

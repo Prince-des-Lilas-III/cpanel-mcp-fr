@@ -3,6 +3,17 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.33.0 — 2026-12-23
+
+Level 1, group 2 of the planning document: Apache handlers and MIME types.
+
+### Added
+- `apache_handlers_create` / `apache_handlers_modify` / `apache_handlers_delete` (extension*, handler*): user handlers only; an extension with a system handler is refused; modify and delete give the undo. A handler that makes Apache run files as a program (PHP, CGI, Perl, Python…) is always asked, even with simple changes without asking.
+- `apache_mime_create` / `apache_mime_modify` / `apache_mime_delete` (type*, extension*): user types only; a type or an extension already declared (system included) is refused; page or script types (HTML, XHTML, SVG, JavaScript, XML) are always asked.
+
+### Fixed
+- `apache_handlers_list` and `apache_mime_list` returned nothing: cPanel requires `type` (system or user); both lists are now read and merged.
+
 ## 0.32.1 — 2026-12-23
 
 ### Fixed

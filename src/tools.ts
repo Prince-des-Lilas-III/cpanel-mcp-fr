@@ -176,6 +176,32 @@ async function readErrorLog(ctx: Context, log: "error" | "suexec", { domain, max
   return { domain: d, log: log === "error" ? "web server error log" : "suEXEC log", returned: Math.min(entries.length, max_lines), entries: entries.slice(0, max_lines) };
 }
 
+// cPanel lists system and user entries separately ("type" is required): both are read and merged.
+export async function apacheHandlers(ctx: Context): Promise<{ extension: string; handler: string; origin: "user" | "system" }[]> {
+  const out: { extension: string; handler: string; origin: "user" | "system" }[] = [];
+  for (const type of ["system", "user"] as const) {
+    let d: any[] = [];
+    try { d = asList((await ctx.client.uapi("Mime", "list_handlers", { type })).data); } catch (e) { if (type === "user") throw e; }
+    for (const h of d) {
+      const ext = String(h.extension ?? h.ext ?? "");
+      out.push({ extension: ext.startsWith(".") ? ext : `.${ext}`, handler: String(h.handler ?? ""), origin: String(h.origin ?? type).toLowerCase().includes("user") ? "user" : "system" });
+    }
+  }
+  return out;
+}
+export async function apacheMimeTypes(ctx: Context): Promise<{ type: string; extensions: string[]; origin: "user" | "system" }[]> {
+  const out: { type: string; extensions: string[]; origin: "user" | "system" }[] = [];
+  for (const type of ["system", "user"] as const) {
+    let d: any[] = [];
+    try { d = asList((await ctx.client.uapi("Mime", "list_mime", { type })).data); } catch (e) { if (type === "user") throw e; }
+    for (const m of d) {
+      const exts = asList(m.extensions ?? String(m.extension ?? "").split(/\s+/)).map(String).filter(Boolean).map((e) => (e.startsWith(".") ? e : `.${e}`));
+      out.push({ type: String(m.type ?? m.mime ?? ""), extensions: exts, origin: String(m.origin ?? type).toLowerCase().includes("user") ? "user" : "system" });
+    }
+  }
+  return out;
+}
+
 /** Resolve a user path (relative paths start from the workspace) and refuse anything outside it or denied. */
 export function resolvePath(ctx: Context, input: string): string {
   const home = (ctx.home ?? `/home/${ctx.cfg.username}`).replace(/\/$/, "");
@@ -1009,13 +1035,9 @@ export const TOOLS: ToolDef[] = [
     title: "Apache handlers",
     description: "Apache handlers per extension (e.g. .pl → cgi-script), system (cannot change) or user.",
     input: { origin: z.enum(["all", "user", "system"]).default("all") },
-    probe: (ctx) => ctx.client.uapi("Mime", "list_handlers"),
+    probe: (ctx) => ctx.client.uapi("Mime", "list_handlers", { type: "user" }),
     async run(ctx, { origin }) {
-      const r = asList((await ctx.client.uapi("Mime", "list_handlers")).data);
-      const rows = r.map((h: any) => {
-        const o = String(h.origin ?? h.type ?? (h.user ? "user" : "system")).toLowerCase();
-        return { extension: h.extension ?? h.ext, handler: h.handler, origin: o.includes("user") ? "user" : "system" };
-      });
+      const rows = await apacheHandlers(ctx);
       const shown = origin === "all" ? rows : rows.filter((x) => x.origin === origin);
       return {
         total: rows.length, user_handlers: rows.filter((x) => x.origin === "user").length,
@@ -1031,15 +1053,9 @@ export const TOOLS: ToolDef[] = [
       origin: z.enum(["all", "user", "system"]).default("user").describe("Default 'user': the system list is long"),
       search: z.string().optional().describe("Extension or type to look for, e.g. 'webp' or 'json'"),
     },
-    probe: (ctx) => ctx.client.uapi("Mime", "list_mime"),
+    probe: (ctx) => ctx.client.uapi("Mime", "list_mime", { type: "user" }),
     async run(ctx, { origin, search }) {
-      const r = asList((await ctx.client.uapi("Mime", "list_mime")).data);
-      const rows = r.map((m: any) => {
-        const o = String(m.origin ?? (m.user ? "user" : "system")).toLowerCase();
-        const exts = asList(m.extensions ?? String(m.extension ?? "").split(/\s+/)).map(String).filter(Boolean)
-          .map((e) => (e.startsWith(".") ? e : `.${e}`));
-        return { type: m.type ?? m.mime, extensions: exts, origin: o.includes("user") ? "user" : "system" };
-      });
+      const rows = await apacheMimeTypes(ctx);
       let shown = origin === "all" ? rows : rows.filter((x) => x.origin === origin);
       if (search) {
         const q = search.toLowerCase().replace(/^\./, "");

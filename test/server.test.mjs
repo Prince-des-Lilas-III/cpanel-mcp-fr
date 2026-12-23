@@ -111,8 +111,9 @@ const ROUTES = {
   ] }),
   "LangPHP/php_ini_get_user_content": () => ok({ content: "; perso\nmemory_limit = 512M\ndate.timezone = \"Europe/Paris\"\n[Session]\nsession.gc_maxlifetime=1440\n" }),
   "LangPHP/php_ini_get_user_paths": () => ok({ home: "/home/demo/php.ini" }),
-  "Mime/list_handlers": () => ok([{ extension: ".cgi", handler: "cgi-script", origin: "system" }, { extension: ".pl", handler: "cgi-script", origin: "system" }, { extension: ".py", handler: "cgi-script", origin: "user" }]),
-  "Mime/list_mime": () => ok([{ type: "application/json", extension: "json", origin: "system" }, { type: "image/webp", extension: "webp", origin: "system" }, { type: "application/manifest+json", extension: "webmanifest", origin: "user" }]),
+  // like the real API: "type" is required, without it the list is empty
+  "Mime/list_handlers": (q) => ok([{ extension: ".cgi", handler: "cgi-script", origin: "system" }, { extension: ".pl", handler: "cgi-script", origin: "system" }, { extension: ".py", handler: "cgi-script", origin: "user" }].filter((x) => x.origin === q.get("type"))),
+  "Mime/list_mime": (q) => ok([{ type: "application/json", extension: "json", origin: "system" }, { type: "image/webp", extension: "webp", origin: "system" }, { type: "application/manifest+json", extension: "webmanifest", origin: "user" }].filter((x) => x.origin === q.get("type"))),
   "Backup/list_backups": () => ko("You do not have the feature “backup”."),
 };
 

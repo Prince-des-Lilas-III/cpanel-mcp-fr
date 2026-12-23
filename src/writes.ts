@@ -14,7 +14,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CpanelError } from "./cpanel.js";
 import { connectorConflicts, type ConnectorTarget } from "./connector.js";
-import { asList, resolvePath, type Context } from "./tools.js";
+import { apacheHandlers, apacheMimeTypes, asList, resolvePath, type Context } from "./tools.js";
 import { listOutbox } from "./outbox.js";
 import { scrub } from "./secrets.js";
 import { branchOff } from "./rights.js";
@@ -512,6 +512,183 @@ WRITE_TOOLS.push(
       const abs = resolvePath(ctx, path);
       await ctx.client.api2("Fileman", "fileop", { op: "chmod", metadata: mode, sourcefiles: abs, doubledecode: 0 });
       return { path: abs, mode: modeOf(await infoOf(ctx, abs)) };
+    },
+  },
+);
+
+// ---------------------------------------------------------------- level 1, group 2: Apache handlers and MIME types
+
+const EXT = z.string().trim().regex(/^\.?[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/, "a file extension, e.g. .md").transform((e) => (e.startsWith(".") ? e.toLowerCase() : `.${e.toLowerCase()}`));
+const HANDLER = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._+\/-]{0,79}$/, "an Apache handler name, e.g. text-markdown");
+const MIME = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9.+-]{0,40}\/[a-z0-9][a-z0-9.+-]{0,80}$/, "a MIME type, e.g. text/markdown");
+/** Handlers that make Apache run a file as a program (PHP, CGI…): giving one to an extension opens access. */
+const RUNS_CODE = /php|cgi|perl|python|ruby|server-parsed|fcgi|lsapi|proxy|x-httpd|jsp|asp/i;
+/** Types a browser runs as a page or a script: serving other files that way can open a hole (stored XSS). */
+const ACTIVE_TYPE = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/javascript|application\/(x-)?javascript|application\/ecmascript|text\/xml|application\/xml)$/;
+
+async function handlerOf(ctx: Context, ext: string) {
+  return (await apacheHandlers(ctx)).filter((h) => h.extension.toLowerCase() === ext);
+}
+async function mimeOf(ctx: Context, type: string) {
+  return (await apacheMimeTypes(ctx)).filter((m) => m.type.toLowerCase() === type);
+}
+async function mimeByExt(ctx: Context, ext: string) {
+  return (await apacheMimeTypes(ctx)).filter((m) => m.extensions.map((e) => e.toLowerCase()).includes(ext));
+}
+
+WRITE_TOOLS.push(
+  {
+    name: "apache_handlers_create",
+    simple: true,
+    title: "Add an Apache handler for an extension",
+    description: "Tells Apache how to handle files with an extension (user handler, written by cPanel in the account's .htaccess); refused if the extension already has one, system handlers included",
+    input: { extension: EXT.describe("File extension, e.g. .md"), handler: HANDLER.describe("Apache handler, e.g. text-markdown, cgi-script") },
+    requires: "apache_handlers_list",
+    async preview(ctx, { extension, handler }) {
+      const now = await handlerOf(ctx, extension);
+      if (now.some((h) => h.origin === "system")) throw refuse(`${extension} has a system handler (${now.find((h) => h.origin === "system")!.handler}): system handlers cannot be changed from the account.`);
+      if (now.length) throw refuse(`${extension} already has a handler (${now[0].handler}): use apache_handlers_modify.`);
+      return {
+        summary: `Gestionnaire Apache pour ${extension} : ${handler}`,
+        details: [`Avant : aucun`, `Après : ${handler}`],
+        undo: `apache_handlers_delete avec extension = "${extension}"`,
+        target: { text: `${extension} ${handler}` },
+        ...(RUNS_CODE.test(handler) ? { alwaysAsk: `fait exécuter les fichiers ${extension} comme un programme sur le serveur` } : {}),
+      };
+    },
+    async run(ctx, { extension, handler }) {
+      await ctx.client.uapi("Mime", "add_handler", { extension, handler });
+      return { extension, handlers: await handlerOf(ctx, extension) };
+    },
+  },
+  {
+    name: "apache_handlers_modify",
+    simple: true,
+    title: "Change the Apache handler of an extension",
+    description: "Replaces the user handler of an extension (deleted then added again); system handlers are refused",
+    input: { extension: EXT.describe("File extension with a user handler"), handler: HANDLER.describe("New handler") },
+    requires: "apache_handlers_list",
+    async preview(ctx, { extension, handler }) {
+      const now = await handlerOf(ctx, extension);
+      const user = now.find((h) => h.origin === "user");
+      if (!user) throw refuse(now.length ? `${extension} only has a system handler: it cannot be changed from the account.` : `${extension} has no handler: use apache_handlers_create.`);
+      if (user.handler === handler) throw refuse(`${extension} already uses ${handler}: nothing to change.`);
+      return {
+        summary: `Gestionnaire Apache pour ${extension} : ${handler}`,
+        details: [`Avant : ${user.handler}`, `Après : ${handler}`],
+        undo: `apache_handlers_modify avec extension = "${extension}" et handler = "${user.handler}"`,
+        target: { text: `${extension} ${handler}` },
+        ...(RUNS_CODE.test(handler) && !RUNS_CODE.test(user.handler) ? { alwaysAsk: `fait exécuter les fichiers ${extension} comme un programme sur le serveur` }
+          : RUNS_CODE.test(user.handler) ? { alwaysAsk: `change la façon dont le serveur exécute les fichiers ${extension} : un site peut cesser de marcher` } : {}),
+      };
+    },
+    async run(ctx, { extension, handler }) {
+      const before = (await handlerOf(ctx, extension)).find((h) => h.origin === "user");
+      await ctx.client.uapi("Mime", "delete_handler", { extension });
+      try { await ctx.client.uapi("Mime", "add_handler", { extension, handler }); }
+      catch (e) { if (before) await ctx.client.uapi("Mime", "add_handler", { extension, handler: before.handler }).catch(() => {}); throw e; }
+      return { extension, handlers: await handlerOf(ctx, extension) };
+    },
+  },
+  {
+    name: "apache_handlers_delete",
+    simple: true,
+    title: "Remove the Apache handler of an extension",
+    description: "Removes a user handler; system handlers are refused; the previous handler is given to undo",
+    input: { extension: EXT.describe("File extension with a user handler") },
+    requires: "apache_handlers_list",
+    async preview(ctx, { extension }) {
+      const now = await handlerOf(ctx, extension);
+      const user = now.find((h) => h.origin === "user");
+      if (!user) throw refuse(now.length ? `${extension} only has a system handler: it cannot be removed from the account.` : `${extension} has no handler.`);
+      return {
+        summary: `Retirer le gestionnaire Apache de ${extension} (${user.handler})`,
+        details: [`Avant : ${user.handler}`, `Après : ${now.some((h) => h.origin === "system") ? "gestionnaire système" : "aucun"}`],
+        undo: `apache_handlers_create avec extension = "${extension}" et handler = "${user.handler}"`,
+        target: { text: `${extension} ${user.handler}` },
+        ...(RUNS_CODE.test(user.handler) ? { alwaysAsk: `les fichiers ${extension} ne seront plus exécutés de la même façon : un site peut cesser de marcher` } : {}),
+      };
+    },
+    async run(ctx, { extension }) {
+      await ctx.client.uapi("Mime", "delete_handler", { extension });
+      return { extension, handlers: await handlerOf(ctx, extension) };
+    },
+  },
+  {
+    name: "apache_mime_create",
+    simple: true,
+    title: "Add a MIME type",
+    description: "Tells browsers what files with an extension are (user MIME type); refused if the type or the extension is already declared, system ones included",
+    input: { type: MIME.describe("MIME type, e.g. text/markdown"), extension: EXT.describe("Extension, e.g. .md") },
+    requires: "apache_mime_list",
+    async preview(ctx, { type, extension }) {
+      const sameType = await mimeOf(ctx, type);
+      if (sameType.length) throw refuse(`${type} is already declared (${sameType[0].origin}, ${sameType[0].extensions.join(" ")})${sameType[0].origin === "user" ? ": use apache_mime_modify" : ": system types cannot be changed"}.`);
+      const sameExt = await mimeByExt(ctx, extension);
+      if (sameExt.length) throw refuse(`${extension} is already served as ${sameExt[0].type} (${sameExt[0].origin}).`);
+      return {
+        summary: `Type MIME ${type} pour ${extension}`,
+        details: [`Avant : aucun type pour ${extension}`, `Après : ${type}`],
+        undo: `apache_mime_delete avec type = "${type}"`,
+        target: { text: `${type} ${extension}` },
+        ...(ACTIVE_TYPE.test(type) ? { alwaysAsk: `les navigateurs exécuteront les fichiers ${extension} comme une page ou un script` } : {}),
+      };
+    },
+    async run(ctx, { type, extension }) {
+      await ctx.client.uapi("Mime", "add_mime", { type, extension });
+      return { type, declared: await mimeOf(ctx, type) };
+    },
+  },
+  {
+    name: "apache_mime_modify",
+    simple: true,
+    title: "Change the extension of a MIME type",
+    description: "Gives a user MIME type another extension (deleted then added again); system types are refused",
+    input: { type: MIME.describe("User MIME type"), extension: EXT.describe("New extension") },
+    requires: "apache_mime_list",
+    async preview(ctx, { type, extension }) {
+      const now = (await mimeOf(ctx, type)).find((m) => m.origin === "user");
+      if (!now) throw refuse(`${type} is not a user MIME type of this account${(await mimeOf(ctx, type)).length ? " (system types cannot be changed)" : ": use apache_mime_create"}.`);
+      if (now.extensions.includes(extension)) throw refuse(`${type} already uses ${extension}: nothing to change.`);
+      const other = (await mimeByExt(ctx, extension)).filter((m) => m.type.toLowerCase() !== type);
+      if (other.length) throw refuse(`${extension} is already served as ${other[0].type} (${other[0].origin}).`);
+      return {
+        summary: `Type MIME ${type} : extension ${extension}`,
+        details: [`Avant : ${now.extensions.join(" ") || "aucune"}`, `Après : ${extension}`],
+        undo: `apache_mime_modify avec type = "${type}" et extension = "${now.extensions[0] ?? ""}"`,
+        target: { text: `${type} ${extension}` },
+        ...(ACTIVE_TYPE.test(type) ? { alwaysAsk: `les navigateurs exécuteront les fichiers ${extension} comme une page ou un script` } : {}),
+      };
+    },
+    async run(ctx, { type, extension }) {
+      const before = (await mimeOf(ctx, type)).find((m) => m.origin === "user");
+      await ctx.client.uapi("Mime", "delete_mime", { type });
+      try { await ctx.client.uapi("Mime", "add_mime", { type, extension }); }
+      catch (e) { if (before?.extensions[0]) await ctx.client.uapi("Mime", "add_mime", { type, extension: before.extensions[0] }).catch(() => {}); throw e; }
+      return { type, declared: await mimeOf(ctx, type) };
+    },
+  },
+  {
+    name: "apache_mime_delete",
+    simple: true,
+    title: "Remove a MIME type",
+    description: "Removes a user MIME type; system types are refused; the previous extension is given to undo",
+    input: { type: MIME.describe("User MIME type") },
+    requires: "apache_mime_list",
+    async preview(ctx, { type }) {
+      const all = await mimeOf(ctx, type);
+      const now = all.find((m) => m.origin === "user");
+      if (!now) throw refuse(all.length ? `${type} is a system type: it cannot be removed from the account.` : `${type} is not declared.`);
+      return {
+        summary: `Retirer le type MIME ${type} (${now.extensions.join(" ")})`,
+        details: [`Avant : ${now.extensions.join(" ")}`, `Après : ${all.some((m) => m.origin === "system") ? "type système" : "aucun"}`],
+        undo: `apache_mime_create avec type = "${type}" et extension = "${now.extensions[0] ?? ""}"`,
+        target: { text: `${type} ${now.extensions.join(" ")}` },
+      };
+    },
+    async run(ctx, { type }) {
+      await ctx.client.uapi("Mime", "delete_mime", { type });
+      return { type, declared: await mimeOf(ctx, type) };
     },
   },
 );

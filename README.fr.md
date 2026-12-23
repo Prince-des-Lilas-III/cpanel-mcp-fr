@@ -299,14 +299,14 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 ├── apache
 │   ├── handlers                  (gestionnaires Apache ; ceux du système ne sont ni modifiables ni supprimables)
 │   │   ├── apache_handlers_list ..... origin : Gestionnaires : extension, programme, origine (système = fixé par l'hébergeur, utilisateur = créé sur le compte)
-│   │   ├── apache_handlers_create ... [v2] extension, handler : Crée un gestionnaire pour une extension ; refuse une extension déjà prise par un gestionnaire système
-│   │   ├── apache_handlers_modify ... [v2] extension, handler : Change le programme d'un gestionnaire utilisateur ; refuse les gestionnaires système
-│   │   └── apache_handlers_delete ... [v2] extension, confirm : Supprime un gestionnaire utilisateur ; refuse les gestionnaires système
+│   │   ├── apache_handlers_create ... [v2] extension*, handler* : Ajoute un gestionnaire utilisateur ; refusé si l'extension en a déjà un (système compris) ; un gestionnaire qui exécute du code (PHP, CGI…) est toujours demandé. Fait (0.33.0)
+│   │   ├── apache_handlers_modify ... [v2] extension*, handler* : Remplace un gestionnaire utilisateur ; système refusé ; retour arrière donné. Fait (0.33.0)
+│   │   └── apache_handlers_delete ... [v2] extension* : Retire un gestionnaire utilisateur ; système refusé ; le retour arrière redonne l'ancien gestionnaire. Fait (0.33.0)
 │   └── mime                      (types MIME ; ceux du système ne sont ni modifiables ni supprimables)
 │       ├── apache_mime_list ......... origin, search : Types MIME : type, extensions, origine (système ou utilisateur) ; recherche par extension ou type
-│       ├── apache_mime_create ....... [v2] type, extensions : Associe des extensions à un type MIME ; refuse une extension déjà associée par le système
-│       ├── apache_mime_modify ....... [v2] type, extensions : Change les extensions d'un type MIME utilisateur ; refuse les types système
-│       └── apache_mime_delete ....... [v2] type, confirm : Supprime un type MIME utilisateur ; refuse les types système
+│       ├── apache_mime_create ....... [v2] type*, extension* : Déclare un type MIME utilisateur ; refusé si le type ou l'extension est pris (système compris) ; les types de page ou de script (HTML, SVG, JS) sont toujours demandés. Fait (0.33.0)
+│       ├── apache_mime_modify ....... [v2] type*, extension* : Donne une autre extension à un type MIME utilisateur ; système refusé ; retour arrière donné. Fait (0.33.0)
+│       └── apache_mime_delete ....... [v2] type* : Retire un type MIME utilisateur ; système refusé ; le retour arrière redonne l'ancienne extension. Fait (0.33.0)
 ├── softaculous                   (API propre à Softaculous, via cPanel ; accès par jeton à vérifier)
 │   ├── apps
 │   │   ├── softaculous_apps_list .... [idée] search : Applications disponibles : nom, catégorie, version, description ; recherche par nom ou catégorie
@@ -854,7 +854,7 @@ Une action qui touche le connecteur lui-même le signale dans la même confirmat
 
 **Modifications simples sans demande (à activer).** Dans Réglages › Règles, ou dans l'espace de travail d'une IA, « Modifications simples » peut passer à *sans demande, sauf si elles touchent le connecteur ou ouvrent un accès*. Les outils du niveau 1 (fichiers, adresse des tâches planifiées) se font alors tout de suite et vont dans l'historique. Restent toujours demandés : ce qui touche le connecteur, les actions qui ouvrent un accès (droits donnés au groupe ou aux autres, liste des fichiers montrée aux visiteurs), le terminal, et tous les outils des niveaux suivants (mots de passe, DNS, suppressions…). Les garde-fous restent (dossier de travail, chemins bloqués, jamais d'écrasement, pas d'écriture pour tous). Risque : un texte piégé lu par l'IA pourrait lui faire modifier des fichiers de son dossier de travail — préfère un dossier de travail restreint.
 
-Premier outil : `cron_email_set`. Depuis la 0.31.0, les outils de fichiers du niveau 1 : `files_folder_create`, `files_create`, `files_rename`, `files_trash_restore`, `files_indexes_set`, `files_permissions_set` — les chemins partent du dossier de travail de l'assistant, rien n'est jamais écrasé, l'écriture pour tous est refusée. Les autres arrivent par petits groupes, dans l'ordre du document de planification.
+Premier outil : `cron_email_set`. Depuis la 0.33.0, aussi les outils Apache du niveau 1 (`apache_handlers_*`, `apache_mime_*`) : entrées utilisateur seulement, celles du système refusées. Depuis la 0.31.0, les outils de fichiers du niveau 1 : `files_folder_create`, `files_create`, `files_rename`, `files_trash_restore`, `files_indexes_set`, `files_permissions_set` — les chemins partent du dossier de travail de l'assistant, rien n'est jamais écrasé, l'écriture pour tous est refusée. Les autres arrivent par petits groupes, dans l'ordre du document de planification.
 
 Socle commun des prochains outils (0.28.0) :
 

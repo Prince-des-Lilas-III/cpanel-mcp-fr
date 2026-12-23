@@ -301,14 +301,14 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 ├── apache
 │   ├── handlers                  (system handlers cannot be modified or deleted)
 │   │   ├── apache_handlers_list ..... origin: handlers: extension, program, origin (system = set by the host, user = created on the account)
-│   │   ├── apache_handlers_create ... [v2] extension, handler: creates a handler for an extension; refuses an extension taken by a system handler
-│   │   ├── apache_handlers_modify ... [v2] extension, handler: changes the program of a user handler; refuses system handlers
-│   │   └── apache_handlers_delete ... [v2] extension, confirm: deletes a user handler; refuses system handlers
+│   │   ├── apache_handlers_create ... [v2] extension*, handler*: adds a user handler; refused if the extension has one (system included); a handler that runs code (PHP, CGI…) is always asked. Done (0.33.0)
+│   │   ├── apache_handlers_modify ... [v2] extension*, handler*: replaces a user handler; system refused; undo given. Done (0.33.0)
+│   │   └── apache_handlers_delete ... [v2] extension*: removes a user handler; system refused; undo gives the previous handler. Done (0.33.0)
 │   └── mime                      (system MIME types cannot be modified or deleted)
 │       ├── apache_mime_list ......... origin, search: MIME types: type, extensions, origin (system or user); search by extension or type
-│       ├── apache_mime_create ....... [v2] type, extensions: maps extensions to a MIME type; refuses an extension already mapped by the system
-│       ├── apache_mime_modify ....... [v2] type, extensions: changes the extensions of a user MIME type; refuses system types
-│       └── apache_mime_delete ....... [v2] type, confirm: deletes a user MIME type; refuses system types
+│       ├── apache_mime_create ....... [v2] type*, extension*: declares a user MIME type; refused if the type or the extension is taken (system included); page or script types (HTML, SVG, JS) always asked. Done (0.33.0)
+│       ├── apache_mime_modify ....... [v2] type*, extension*: gives a user MIME type another extension; system refused; undo given. Done (0.33.0)
+│       └── apache_mime_delete ....... [v2] type*: removes a user MIME type; system refused; undo gives the previous extension. Done (0.33.0)
 ├── softaculous                   (own API through cPanel; token access to check)
 │   ├── apps
 │   │   ├── softaculous_apps_list .... [idea] search: installable apps: name, category, version, description; search by name or category
@@ -856,7 +856,7 @@ An action touching the connector itself says so in the same confirmation (and st
 
 **Simple changes without asking (opt-in).** In Settings › Règles, or in one assistant's workspace, "Modifications simples" can be set to *without asking, unless they touch the connector or open access*. Then the level-1 tools (files, cron address) run at once and go to the history. Still asked every time: anything touching the connector, actions that open access (permissions given to the group or others, file list shown to visitors), the terminal, and every tool of the next levels (passwords, DNS, deletions…). The guards stay (working folder, blocked paths, never overwrite, no world-writable permissions). Risk: a trapped text read by the AI could make it change files of its working folder — prefer a narrow working folder.
 
-First tool: `cron_email_set`. Since 0.31.0, the file tools of level 1: `files_folder_create`, `files_create`, `files_rename`, `files_trash_restore`, `files_indexes_set`, `files_permissions_set` — paths start from the assistant's working folder, nothing is ever overwritten, world-writable permissions are refused. The others come in small groups, in the order of the planning document.
+First tool: `cron_email_set`. Since 0.33.0, the Apache tools of level 1 too (`apache_handlers_*`, `apache_mime_*`): user entries only, system ones refused. Since 0.31.0, the file tools of level 1: `files_folder_create`, `files_create`, `files_rename`, `files_trash_restore`, `files_indexes_set`, `files_permissions_set` — paths start from the assistant's working folder, nothing is ever overwritten, world-writable permissions are refused. The others come in small groups, in the order of the planning document.
 
 Common base for the next tools (0.28.0):
 

@@ -160,13 +160,35 @@ if [ -d "$APP_ROOT/.git" ]; then
   git -C "$APP_ROOT" pull --ff-only --quiet && ok "code up to date ($(git -C "$APP_ROOT" describe --tags --always 2>/dev/null))" || warn "git pull failed: the current code is kept"
 fi
 VENV="$HOME/nodevenv/$APP_ROOT_NAME/$NODE_MAJOR"
-if [ -d "$VENV" ]; then ok "application already created"
-else
+# Ask Setup Node.js App which applications exist (a deleted application can leave its environment folder behind).
+APP_STATE="$(cloudlinux-selector get --json --interpreter nodejs 2>/dev/null | pj "
+root='$APP_ROOT_NAME'; found=None; listed=False
+def walk(x):
+    global found, listed
+    if isinstance(x,dict):
+        for k,v in x.items():
+            if k=='applications': listed=True
+            if k==root and isinstance(v,dict) and ('domain' in v or 'app_uri' in v or 'startup_file' in v): found=v
+            walk(v)
+    elif isinstance(x,list):
+        for v in x: walk(v)
+walk(d)
+print(('absent' if listed else 'unknown') if found is None else 'present '+str(found.get('domain','')))" 2>/dev/null || echo unknown)"
+case "$APP_STATE" in
+  "present $DOMAIN") ok "application already created" ;;
+  present\ *) warn "the application exists but points to ${APP_STATE#present }: in Setup Node.js App, pencil › Application URL › $DOMAIN › Save, then run this script again."
+           die "Application on another address." ;;
+  absent) out="$(cloudlinux-selector create --json --interpreter nodejs --version "$NODE_MAJOR" --app-root "$APP_ROOT_NAME" \
+            --domain "$DOMAIN" --app-uri / --app-mode production --startup-file app.cjs 2>&1)" || die "Application not created: $out"
+          ok "application created (Node.js $NODE_MAJOR, $DOMAIN, app.cjs)" ;;
+  *) if [ -d "$VENV" ]; then ok "application already created"
+     else
   out="$(cloudlinux-selector create --json --interpreter nodejs --version "$NODE_MAJOR" --app-root "$APP_ROOT_NAME" \
           --domain "$DOMAIN" --app-uri / --app-mode production --startup-file app.cjs 2>&1)" \
     || die "Application not created: $out"
   ok "application created"
-fi
+     fi ;;
+esac
 [ -f "$VENV/bin/activate" ] || die "Node.js environment not found in $VENV."
 # shellcheck disable=SC1091
 ( set +u; source "$VENV/bin/activate"; cd "$APP_ROOT" && npm install --include=dev --no-audit --no-fund --loglevel=error && npm run build --silent ) \

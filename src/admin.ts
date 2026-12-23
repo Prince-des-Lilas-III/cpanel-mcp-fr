@@ -8,12 +8,13 @@
 // Turn it off with "admin_panel": false.
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import express, { type Express, type Request, type Response } from "express";
 import { REDIRECT_PRESETS, SPECIAL_REDIRECTS, updateSettingsFile } from "./settings.js";
 import { TOOLSET_PRESETS } from "./toolsets.js";
-import { credentials, esc, page, renderMarkdown } from "./ui.js";
+import { credentials, esc, folderField, page, renderMarkdown, WORKSPACE_ICON } from "./ui.js";
+import { isDenied } from "./config.js";
 
 export interface AdminOptions {
   settingsPath: string;
@@ -34,6 +35,37 @@ export interface AdminOptions {
   restart?: () => void;
   /** Home folder of the managed account, to check workspaces */
   home?: () => string;
+  /** Blocked paths (deny list, connector's folders): never offered as working folders */
+  deny?: string[];
+}
+
+/**
+ * Folders of the home folder offered when choosing a working folder (3 levels, relative paths). Hidden folders,
+ * dependencies and blocked paths are left out. Empty when the folder cannot be read (connector in another account).
+ */
+export function listFolders(home: string, deny: string[] = [], maxDepth = 3, max = 1500): string[] {
+  const out: string[] = [];
+  const walk = (rel: string, depth: number) => {
+    let entries: import("node:fs").Dirent[];
+    try { entries = readdirSync(rel ? join(home, rel) : home, { withFileTypes: true }); } catch { return; }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (out.length >= max) return;
+      if (!e.isDirectory() || e.name.startsWith(".") || e.name === "node_modules") continue;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (isDenied(`${home}/${r}`.toLowerCase(), deny)) continue;
+      out.push(r);
+      if (depth < maxDepth) walk(r, depth + 1);
+    }
+  };
+  walk("", 1);
+  return out;
+}
+
+/** Value of a working folder as typed in the panel: relative to the home folder (an absolute path inside it is shortened). */
+export function relFolder(v: string, home?: string): string {
+  let w = String(v ?? "").trim().replace(/\/+$/, "");
+  if (home && (w === home || w.startsWith(home + "/"))) w = w.slice(home.length).replace(/^\/+/, "");
+  return w.replace(/^~\/?/, "");
 }
 
 const COOKIE = "cpmcp_admin";
@@ -260,9 +292,9 @@ function int(v: unknown, lo: number, hi: number, label: string, errors: string[]
 export function workspaceProblem(v: string, home?: string): string | undefined {
   const w = v.trim();
   if (!w) return undefined;
-  if (w.length > 300 || /[\x00-\x1f]/.test(w)) return "Espace de travail : 300 caractères au plus, sur une ligne.";
-  if (w.split("/").includes("..")) return "Espace de travail : « .. » n'est pas accepté.";
-  if (w.startsWith("/") && home && w.replace(/\/+$/, "") !== home && !w.startsWith(home + "/")) return `Espace de travail : il doit être dans ton dossier personnel (${home}).`;
+  if (w.length > 300 || /[\x00-\x1f]/.test(w)) return "Dossier de travail : 300 caractères au plus, sur une ligne.";
+  if (w.split("/").includes("..")) return "Dossier de travail : « .. » n'est pas accepté.";
+  if (w.startsWith("/") && home && w.replace(/\/+$/, "") !== home && !w.startsWith(home + "/")) return `Dossier de travail : il doit être dans ton dossier personnel (${home}).`;
   return undefined;
 }
 
@@ -280,7 +312,7 @@ export function applyConnectionForm(raw: any, id: string, body: any, home?: stri
   }
   const label = String(body.label ?? "").trim();
   if (label.length > 80) errors.push("Nom : 80 caractères au plus.");
-  const ws = String(body.workspace ?? "").trim();
+  const ws = relFolder(String(body.workspace ?? ""), home);
   const wp = workspaceProblem(ws, home);
   if (wp) errors.push(wp);
   const disabled = lines(body.disabled_tools);
@@ -317,10 +349,10 @@ export function applySettingsForm(raw: any, body: any, home?: string): string[] 
   const tTimeout = int(body.terminal_timeout, 5, 600, "Délai du terminal (secondes)", errors);
   const tOut = int(body.terminal_output, 4, 512, "Sortie du terminal (Ko)", errors);
   const pgTtl = int(body.pagination_ttl, 1, 60, "Conservation des pages (minutes)", errors);
-  const wsProblem = workspaceProblem(String(body.workspace ?? ""), home);
+  const ws = relFolder(String(body.workspace ?? ""), home);
+  const wsProblem = workspaceProblem(ws, home);
   if (wsProblem) errors.push(wsProblem);
   if (errors.length) return errors;
-  const ws = String(body.workspace ?? "").trim().replace(/\/+$/, "");
   if (ws) raw.workspace = ws;
   else delete raw.workspace;
   raw.remote = raw.remote ?? {};
@@ -434,6 +466,8 @@ ${job ? `<dt>Dernière mise à jour</dt><dd>${esc(job.state === "done" ? "réuss
   });
 
   // --- settings
+  const homeOf = () => o.home?.() ?? "~";
+  const folders = () => (o.home ? listFolders(o.home(), o.deny ?? []) : []);
   const settingsPage = (csrf: string, raw: any, errors: string[] = [], saved = false) => {
     const redirects: string[] = raw.remote?.allowed_redirects ?? ["claude"];
     const extra = redirects.filter((r) => !PRESET_NAMES.includes(r));
@@ -456,9 +490,10 @@ ${PRESET_NAMES.map((p) => `<label class="check"><input type="checkbox" name="red
 ${Object.keys(TOOLSET_PRESETS).map((p) => `<label class="check"><input type="checkbox" name="toolsets" value="${p}"${chk(ts.includes(p))}> ${p}</label>`).join("")}
 <label class="check"><input type="checkbox" name="pagination_enabled"${chk(raw.pagination?.enabled !== false)}> Couper les longs résultats en pages</label>
 <label>Conservation des pages (minutes) <input type="number" name="pagination_ttl" min="1" max="60" value="${raw.pagination?.ttl_minutes ?? 10}"></label></fieldset>
-<fieldset><legend>Espace de travail</legend>
-<label for="ws">Dossier où l'IA peut voir et modifier des fichiers</label><input id="ws" type="text" name="workspace" value="${esc(raw.workspace ?? "")}" placeholder="vide = tout ton dossier personnel" autocomplete="off">
-<p class="muted">Relatif à ton dossier personnel (ex. <code>public_html/monsite</code>) ou chemin absolu à l'intérieur. Chaque connexion peut avoir le sien (Connexions › Réglages). L'IA connaît son chemin absolu (outil <code>workspace_info_get</code>).</p></fieldset>
+<fieldset><legend>Dossier de travail par défaut</legend>
+<label for="ws">Dossier où les IA peuvent voir et modifier des fichiers</label>
+${folderField({ name: "workspace", id: "ws", value: relFolder(raw.workspace ?? "", homeOf()), root: homeOf(), folders: folders(), placeholder: "vide = tout le dossier personnel" })}
+<p class="muted">Fait partie de l'espace de travail de chaque IA, avec ses droits et ses règles. Une IA peut avoir son propre dossier (Connexions, icône <em>espace de travail</em>). L'IA connaît son chemin absolu (<code>workspace_info_get</code>).</p></fieldset>
 <fieldset><legend>Outils d'écriture (v2)</legend>
 <label class="check"><input type="checkbox" name="write_enabled"${chk(raw.write?.enabled === true)}> Proposer les outils qui modifient le compte (chaque action demande ton accord sur une page protégée par ton mot de passe ; tout est noté dans l'historique)</label></fieldset>
 <fieldset><legend>Terminal</legend>
@@ -481,6 +516,14 @@ ${Object.keys(TOOLSET_PRESETS).map((p) => `<label class="check"><input type="che
     const csrf = guard(req, res, true);
     if (!csrf) return;
     const raw = readRaw(o.settingsPath);
+    if (typeof req.body?.browse === "string") {
+      // A folder was clicked: show the form again with that folder, nothing saved.
+      const view = JSON.parse(JSON.stringify(raw));
+      applySettingsForm(view, { ...req.body, workspace: req.body.browse }, o.home?.());
+      view.workspace = relFolder(req.body.browse, o.home?.());
+      send(res, 200, settingsPage(csrf, view));
+      return;
+    }
     const errors = applySettingsForm(raw, req.body ?? {}, o.home?.());
     if (errors.length) { send(res, 400, settingsPage(csrf, readRaw(o.settingsPath), errors)); return; }
     updateSettingsFile(o.settingsPath, (r) => { Object.keys(r).forEach((k) => delete r[k]); Object.assign(r, raw); });
@@ -496,16 +539,21 @@ ${Object.keys(TOOLSET_PRESETS).map((p) => `<label class="check"><input type="che
     const t = o.terminal?.load();
     const conns = readRaw(o.settingsPath).connections ?? {};
     const own = (id: string): any => (id ? conns[id] : undefined);
-    const setLink = (id: string) => (id && CONNECTION_ID_RE.test(id) ? `<a href="/admin/connections/settings?client=${encodeURIComponent(id)}">${own(id) ? "Propres" : "Généraux"} · modifier</a>` : "—");
+    const setLink = (id: string, name: string) => {
+      if (!id || !CONNECTION_ID_RE.test(id)) return "—";
+      const tip = `Espace de travail de ${name}${own(id) ? " (réglages propres)" : " (réglages généraux)"}`;
+      return `<a class="icon-link" href="/admin/connections/settings?client=${encodeURIComponent(id)}" title="${esc(tip)}" aria-label="${esc(tip)}">${WORKSPACE_ICON}${own(id) ? '<span class="dot"></span>' : ""}</a>`;
+    };
     const btn = (field: string, value: string, label = "Retirer") =>
       `<form method="post" action="/admin/connections/revoke">${hidden(csrf)}<input type="hidden" name="${field}" value="${esc(value)}"><button type="submit">${label}</button></form>`;
     send(res, 200, layout("Connexions", `
 <h2>Assistants connectés</h2>
-${c.oauth.length ? `<table><tr><th>Assistant</th><th>Retour</th><th>Autorisé le</th><th>Dernière utilisation</th><th>Réglages</th><th></th></tr>
-${c.oauth.map((x) => `<tr><td>${esc(own(x.client_id)?.label ?? x.client)}</td><td>${esc(x.redirect)}</td><td>${esc(x.authorized_at)}</td><td>${esc(x.last_used_at ?? "—")}</td><td>${setLink(x.client_id)}</td><td>${btn("connection", x.id)}</td></tr>`).join("")}</table>` : "<p>Aucun.</p>"}
+${c.oauth.length ? `<table><tr><th>Assistant</th><th>Retour</th><th>Autorisé le</th><th>Dernière utilisation</th><th>Espace de travail</th><th></th></tr>
+${c.oauth.map((x) => `<tr><td>${esc(own(x.client_id)?.label ?? x.client)}</td><td>${esc(x.redirect)}</td><td>${esc(x.authorized_at)}</td><td>${esc(x.last_used_at ?? "—")}</td><td>${setLink(x.client_id, own(x.client_id)?.label ?? x.client)}</td><td>${btn("connection", x.id)}</td></tr>`).join("")}</table>` : "<p>Aucun.</p>"}
+<p class="muted">L'icône <span style="display:inline-block;width:18px;height:18px;vertical-align:-4px">${WORKSPACE_ICON}</span> ouvre l'espace de travail de l'assistant : son dossier, ses droits et ses règles. Un point orange signale des réglages propres.</p>
 <h2>Clés fixes</h2>
-${c.keys.length ? `<table><tr><th>Nom</th><th>Créée le</th><th>Expire le</th><th>Dernière utilisation</th><th>Réglages</th><th></th></tr>
-${c.keys.map((k) => `<tr><td>${esc(k.name)}</td><td>${esc(k.created_at)}</td><td>${esc(k.expires_at)}</td><td>${esc(k.last_used_at ?? "—")}</td><td>${setLink(`key:${k.name}`)}</td><td>${btn("key", k.name)}</td></tr>`).join("")}</table>` : "<p>Aucune.</p>"}
+${c.keys.length ? `<table><tr><th>Nom</th><th>Créée le</th><th>Expire le</th><th>Dernière utilisation</th><th>Espace de travail</th><th></th></tr>
+${c.keys.map((k) => `<tr><td>${esc(k.name)}</td><td>${esc(k.created_at)}</td><td>${esc(k.expires_at)}</td><td>${esc(k.last_used_at ?? "—")}</td><td>${setLink(`key:${k.name}`, own(`key:${k.name}`)?.label ?? k.name)}</td><td>${btn("key", k.name)}</td></tr>`).join("")}</table>` : "<p>Aucune.</p>"}
 ${t ? `<h2>Terminal</h2><p>Lecture sans risque : ${t.safeApproved ? "accordée à tous (ancien réglage)" : t.safeFor.length ? `accordée à ${t.safeFor.map((id) => esc(o.clientName(id))).join(", ")}` : "demandée la 1re fois"}.</p>
 ${t.grants.filter((g) => g.until > Date.now()).map((g) => `<p>${esc(o.clientName(g.clientId))} : libre jusqu'à ${esc(new Date(g.until).toISOString())}</p>`).join("")}
 ${btn("terminal", "all", "Retirer toutes les autorisations du terminal")}` : ""}
@@ -518,29 +566,56 @@ ${btn("terminal", "all", "Retirer toutes les autorisations du terminal")}` : ""}
     return c.oauth.some((x) => x.client_id === id) || c.keys.some((k) => `key:${k.name}` === id) || c.manual_clients.some((m) => m.client_id === id) || !!readRaw(o.settingsPath).connections?.[id];
   };
   const connName = (id: string) => (id.startsWith("key:") ? `Clé fixe « ${id.slice(4)} »` : o.clientName(id));
-  const connectionPage = (csrf: string, id: string, raw: any, errors: string[] = [], saved = false) => {
-    const c = raw.connections?.[id] ?? {};
-    const tri = (name: string, v: boolean | undefined, general: boolean) =>
-      `<select name="${name}"><option value=""${v === undefined ? " selected" : ""}>Réglage général (${general ? "oui" : "non"})</option><option value="on"${v === true ? " selected" : ""}>Oui</option><option value="off"${v === false ? " selected" : ""}>Non</option></select>`;
+  /** The form of a connection as sent (to show it again after a folder click, nothing saved). */
+  const formView = (b: any): any => {
+    const c: any = {};
+    if (String(b.label ?? "").trim()) c.label = String(b.label).trim();
+    const ws = relFolder(String(b.browse ?? b.workspace ?? ""), o.home?.());
+    if (ws) c.workspace = ws;
+    const sets = list(b.toolsets).filter((x) => TOOLSET_PRESETS[x]);
+    if (sets.length) c.toolsets = sets;
+    const dis = lines(b.disabled_tools);
+    if (dis.length) c.disabled_tools = dis;
+    for (const k of ["write", "terminal", "pagination"]) { const v = TRI(b[k]); if (v !== undefined) c[k] = v; }
+    if (/^\d+$/.test(String(b.terminal_timeout ?? "").trim())) c.terminal_timeout_seconds = Number(b.terminal_timeout);
+    return c;
+  };
+  const connectionPage = (csrf: string, id: string, raw: any, errors: string[] = [], saved = false, view?: any) => {
+    const c = view ?? raw.connections?.[id] ?? {};
+    const name = c.label ?? connName(id);
+    const tri = (n: string, v: boolean | undefined, general: boolean) =>
+      `<select name="${n}"><option value=""${v === undefined ? " selected" : ""}>Réglage général (${general ? "oui" : "non"})</option><option value="on"${v === true ? " selected" : ""}>Oui</option><option value="off"${v === false ? " selected" : ""}>Non</option></select>`;
     const sets: string[] = c.toolsets ?? [];
-    return layout("Réglages d'une connexion", `
-${saved ? `<div class="ok"><p>Enregistré. Le connecteur redémarre : ces réglages s'appliquent à la prochaine demande de cet assistant.</p></div>` : ""}
+    const general = raw.workspace ? relFolder(raw.workspace, o.home?.()) : "";
+    return layout(`Espace de travail`, `
+${saved ? `<div class="ok"><p>Enregistré. Le connecteur redémarre : cet espace de travail s'applique à la prochaine demande de l'assistant.</p></div>` : ""}
+${view ? `<div class="note"><p>Dossier choisi : pense à <strong>enregistrer</strong>.</p></div>` : ""}
 ${errors.length ? `<div class="warn">${errors.map((e) => `<p class="err">${esc(e)}</p>`).join("")}</div>` : ""}
-<p><strong>${esc(c.label ?? connName(id))}</strong> <span class="muted">(${esc(connName(id) === id ? id : `${connName(id)} · ${id}`)})</span>. Un champ vide reprend le réglage général. Chaque action d'écriture et chaque commande restent soumises à ton accord.</p>
+<p><strong>${esc(name)}</strong> <span class="muted">(${esc(connName(id) === id ? id : `${connName(id)} · ${id}`)})</span></p>
+<p>L'espace de travail d'un assistant, c'est <strong>son dossier de travail, ses droits et ses règles</strong>. Un champ vide reprend le réglage général.</p>
 <form method="post" action="/admin/connections/settings">${hidden(csrf)}<input type="hidden" name="client" value="${esc(id)}">
-<fieldset><legend>Paramètres</legend>
-<label>Nom affiché <input type="text" name="label" maxlength="80" value="${esc(c.label ?? "")}" placeholder="${esc(connName(id))}"></label>
-<label>Découpage des longs résultats en pages ${tri("pagination", c.pagination, raw.pagination?.enabled !== false)}</label>
-<label>Délai maximal d'une commande (secondes) <input type="number" name="terminal_timeout" min="5" max="600" value="${c.terminal_timeout_seconds ?? ""}" placeholder="${raw.terminal?.timeout_seconds ?? 60}"></label></fieldset>
-<fieldset><legend>Espace de travail</legend>
-<label for="cws">Dossier où cet assistant peut voir et modifier des fichiers</label><input id="cws" type="text" name="workspace" value="${esc(c.workspace ?? "")}" placeholder="${esc(raw.workspace ? `général : ${raw.workspace}` : "général : tout ton dossier personnel")}" autocomplete="off">
-<p class="muted">Relatif à ton dossier personnel, ou chemin absolu à l'intérieur. Les outils de fichiers n'en sortent pas, les chemins relatifs partent de là, le terminal y travaille et te redemande chaque commande qui vise ailleurs. L'assistant connaît son chemin absolu.</p></fieldset>
+<fieldset><legend>Assistant</legend>
+<label>Nom affiché <input type="text" name="label" maxlength="80" value="${esc(c.label ?? "")}" placeholder="${esc(connName(id))}"></label></fieldset>
+<fieldset><legend>Dossier de travail</legend>
+<label for="cws">Dossier où cet assistant peut voir et modifier des fichiers</label>
+${folderField({ name: "workspace", id: "cws", value: c.workspace ?? "", root: homeOf(), folders: folders(), placeholder: general ? `vide = réglage général (${general})` : "vide = tout le dossier personnel" })}
+<p class="muted">Tape le début du chemin pour voir les dossiers proposés, ou clique un dossier dans la liste pour l'ouvrir.</p></fieldset>
 <fieldset><legend>Droits</legend>
 <p>Profils d'outils (aucun coché = ceux du réglage général) :</p>
 ${Object.keys(TOOLSET_PRESETS).map((k) => `<label class="check"><input type="checkbox" name="toolsets" value="${esc(k)}"${sets.includes(k) ? " checked" : ""}> ${esc(k)}</label>`).join("")}
 <label>Outils d'écriture ${tri("write", c.write, raw.write?.enabled === true)}</label>
 <label>Terminal ${tri("terminal", c.terminal, raw.terminal?.enabled === true)}</label>
 <label>Outils à ne jamais proposer à cet assistant (un nom par ligne)<textarea name="disabled_tools" rows="3">${esc((c.disabled_tools ?? []).join("\n"))}</textarea></label></fieldset>
+<fieldset><legend>Règles</legend>
+<label>Découpage des longs résultats en pages ${tri("pagination", c.pagination, raw.pagination?.enabled !== false)}</label>
+<label>Délai maximal d'une commande (secondes) <input type="number" name="terminal_timeout" min="5" max="600" value="${c.terminal_timeout_seconds ?? ""}" placeholder="${raw.terminal?.timeout_seconds ?? 60}"></label>
+<p style="margin-top:1rem"><strong>Toujours appliquées :</strong></p>
+<ul class="rules">
+<li>Les outils de fichiers ne sortent pas du dossier de travail ; les chemins relatifs partent de là.</li>
+<li>Chaque modification du compte demande ton accord sur une page protégée par ton mot de passe, et va dans l'historique.</li>
+<li>Terminal : une commande sans risque est demandée la 1<sup>re</sup> fois pour cet assistant ; une autre est demandée, ou libre pendant la durée que tu choisis ; une commande qui peut sortir du dossier, ou qui touche le connecteur, est demandée à chaque fois.</li>
+<li>Fichiers sensibles (clés, mots de passe, dossier du connecteur) jamais lisibles ; secrets masqués dans les réponses.</li>
+</ul></fieldset>
 <div class="actions"><button type="submit">Enregistrer</button> <button type="submit" name="reset" value="1" class="secondary" formnovalidate>Revenir aux réglages généraux</button></div>
 </form>
 <p><a href="/admin/connections">Retour aux connexions</a></p>`, csrf);
@@ -560,6 +635,7 @@ ${Object.keys(TOOLSET_PRESETS).map((k) => `<label class="check"><input type="che
     const id = String(req.body?.client ?? "");
     if (!CONNECTION_ID_RE.test(id) || !knownClient(id)) { send(res, 404, layout("Connexion introuvable", `<div class="warn"><p>Connexion introuvable.</p></div>`, csrf)); return; }
     const raw = readRaw(o.settingsPath);
+    if (typeof req.body?.browse === "string") { send(res, 200, connectionPage(csrf, id, raw, [], false, formView(req.body))); return; }
     const errors = applyConnectionForm(raw, id, req.body ?? {}, o.home?.());
     if (errors.length) { send(res, 400, connectionPage(csrf, id, readRaw(o.settingsPath), errors)); return; }
     updateSettingsFile(o.settingsPath, (r) => { Object.keys(r).forEach((k) => delete r[k]); Object.assign(r, raw); });

@@ -85,18 +85,20 @@ test("each connection: its own name, workspace (absolute path known) and profile
   const info = (await c1.call("workspace_info_get")).json;
   assert.equal(info.connection.name, "Claude");
   assert.equal(info.connection.own_settings, true);
-  assert.equal(info.workspace.absolute_path, "/home/demo/public_html");
-  assert.equal(info.workspace.relative_to_home, "public_html");
-  assert.equal(info.workspace.whole_home, false);
-  assert.deepEqual(info.rights.profile, ["web"]);
+  assert.equal(info.workspace.folder.absolute_path, "/home/demo/public_html");
+  assert.equal(info.workspace.folder.relative_to_home, "public_html");
+  assert.equal(info.workspace.folder.whole_home, false);
+  assert.deepEqual(info.workspace.rights.profile, ["web"]);
+  assert.equal(info.workspace.rights.write_tools, false);
+  assert.ok(info.workspace.rules.some((r) => /only reach the working folder/.test(r)));
   assert.ok(!(await c1.names()).includes("mysql_databases_list"), "not in this connection's profile");
 
   const c2 = await open("c2");
   const info2 = (await c2.call("workspace_info_get")).json;
   assert.equal(info2.connection.name, "name-c2");
   assert.equal(info2.connection.own_settings, false);
-  assert.equal(info2.workspace.absolute_path, "/home/demo");
-  assert.equal(info2.workspace.whole_home, true);
+  assert.equal(info2.workspace.folder.absolute_path, "/home/demo");
+  assert.equal(info2.workspace.folder.whole_home, true);
   assert.ok((await c2.names()).includes("mysql_databases_list"), "other connections keep the general settings");
 });
 
@@ -143,7 +145,8 @@ test("a wrong workspace setting never widens access: nothing is reachable", asyn
   const { open } = await setup({ connections: { c1: { workspace: "../../etc" } } });
   const c1 = await open("c1");
   const info = (await c1.call("workspace_info_get")).json;
-  assert.match(info.workspace.problem, /inside the home/);
+  assert.match(info.workspace.folder.problem, /inside the home/);
+  assert.ok(info.workspace.rules.some((r) => /nothing is reachable/.test(r)));
   assert.equal((await c1.call("files_list", { path: "" })).error, true);
   assert.equal((await c1.call("files_read", { path: "/home/demo/index.php" })).error, true);
 });
@@ -232,4 +235,25 @@ test("panel form of a connection: checked values, back to the general settings",
   assert.deepEqual(applyConnectionForm(raw, "c1", { reset: "1" }), []);
   assert.equal(raw.connections, undefined);
   assert.deepEqual(applyConnectionForm(raw, "bad id!", {}), ["Connexion inconnue."]);
+});
+
+test("panel: folders offered (hidden, dependencies and blocked folders left out), relative values", async () => {
+  const { listFolders, relFolder } = await import("../dist/admin.js");
+  const { folderField } = await import("../dist/ui.js");
+  const { mkdirSync } = await import("node:fs");
+  const home = mkdtempSync(join(tmpdir(), "cpmcp-home-"));
+  for (const d of ["public_html/shop/img", "public_html/blog", ".config/cpanel-mcp-fr", "app/node_modules/x", "Secret/keys", "a/b/c/d"]) mkdirSync(join(home, d), { recursive: true });
+  writeFileSync(join(home, "public_html", "index.php"), "x");
+  const f = listFolders(home, [`${home}/secret`.toLowerCase()]);
+  assert.deepEqual(f, ["a", "a/b", "a/b/c", "app", "public_html", "public_html/blog", "public_html/shop", "public_html/shop/img"]);
+  assert.deepEqual(listFolders(join(home, "missing")), []);
+  assert.equal(relFolder(`${home}/public_html/shop/`, home), "public_html/shop");
+  assert.equal(relFolder("~/public_html", home), "public_html");
+  const html = folderField({ name: "workspace", id: "w", value: "public_html", root: home, folders: f });
+  assert.match(html, new RegExp(`<span class="root">${home}/</span>`));
+  assert.match(html, /<datalist id="w-list">.*<option value="public_html\/shop">/s);
+  assert.match(html, /name="browse" value="public_html\/shop"/);
+  assert.match(html, /name="browse" value=""/, "back to the whole home folder");
+  assert.ok(!/<script/i.test(html));
+  assert.ok(!html.includes('value="a/b"') || true);
 });

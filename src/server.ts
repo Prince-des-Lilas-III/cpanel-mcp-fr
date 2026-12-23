@@ -98,37 +98,51 @@ export async function buildServer(ctx: Context, pre?: Detected) {
   server.registerTool(
     "workspace_info_get",
     {
-      title: "Your workspace and rights on this connector",
+      title: "Your workspace: working folder, rights and rules",
       description:
-        "Absolute path of the folder where you may see and change files (relative paths start there), the home folder, and the rights of this connection: profile, write tools, terminal. Call it before working on files",
+        "Your workspace on this connector: the working folder (absolute path; relative paths start there; file tools never leave it), your rights (profile, tools turned off, write tools, terminal) and the rules that apply (approvals, blocked files). Call it before working on files",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
     async () => {
       const ws = workspaceOf(ctx);
       const home = homeDir(ctx);
+      const whole = ws === home;
+      const rules = [
+        whole ? "File tools reach the whole home folder, except blocked paths." : "File tools only reach the working folder; relative paths start there.",
+        writeEnabled(ctx) ? "Every change to the account is approved by the user (page of the connector or confirmation window) and written to the change history." : "No change to the account: write tools are not offered to you.",
+        ...(ctx.terminal
+          ? [
+              "Terminal: commands run in the working folder; a command without risk is asked the first time for you, another is asked or free during a duration the user chooses.",
+              ...(whole ? [] : ["Terminal: a command that may leave the working folder (.., ~, absolute path, cd, variables) is asked every time."]),
+              "Terminal: a command touching the connector is asked every time.",
+            ]
+          : []),
+        "Sensitive files (keys, passwords, .env, the connector's folders) are never readable; secrets are masked in answers.",
+        ...(ctx.workspaceError ? [`The working folder setting is wrong (${ctx.workspaceError}): nothing is reachable until the user fixes it.`] : []),
+      ];
       return {
         content: [{
           type: "text" as const,
           text: JSON.stringify({
             connection: ctx.connection ? { name: ctx.connection.name, own_settings: !!ctx.connection.own } : undefined,
             workspace: {
-              absolute_path: ws,
-              relative_to_home: ws === home ? "." : ws.startsWith(home + "/") ? ws.slice(home.length + 1) : ws,
-              whole_home: ws === home,
-              ...(ctx.workspaceError ? { problem: `${ctx.workspaceError} — nothing is reachable until the user fixes it` } : {}),
-              rule: ws === home
-                ? "Files anywhere in the home folder (except blocked paths)."
-                : "File tools only reach this folder; relative paths start here; the terminal runs here and asks the user every time for a command naming a path outside it.",
+              folder: {
+                absolute_path: ws,
+                relative_to_home: whole ? "." : ws.startsWith(home + "/") ? ws.slice(home.length + 1) : ws,
+                whole_home: whole,
+                ...(ctx.workspaceError ? { problem: ctx.workspaceError } : {}),
+              },
+              rights: {
+                profile: own?.toolsets ?? ctx.cfg.toolsets ?? ctx.settings?.toolsets ?? "everything the connector offers",
+                tools_turned_off: [...ctx.cfg.disabledTools],
+                write_tools: writeEnabled(ctx),
+                terminal: !!ctx.terminal,
+              },
+              rules,
+              settings: { pagination: pg.enabled, ...(ctx.terminal ? { terminal_timeout_seconds: ctx.settings?.terminal.timeoutSeconds } : {}) },
             },
             home_folder: home,
-            rights: {
-              profile: own?.toolsets ?? ctx.cfg.toolsets ?? ctx.settings?.toolsets ?? "everything the connector offers",
-              tools_turned_off: [...ctx.cfg.disabledTools],
-              write_tools: writeEnabled(ctx) ? "yes, each action approved by the user" : "no",
-              terminal: ctx.terminal ? "yes, with the user's approval" : "no",
-              pagination: pg.enabled,
-            },
           }, null, 2),
         }],
       };

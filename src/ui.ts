@@ -79,6 +79,22 @@ dl.facts dt{font-weight:600;font-size:.85rem}dl.facts dd{margin:0}
 .md h3{font-size:1.15rem;font-weight:500;margin:1rem 0 .3rem;padding-bottom:.25rem;border-bottom:1px solid var(--line)}
 .md h4{font-size:.95rem;font-weight:600;margin:.8rem 0 .25rem;color:var(--accent-d)}
 .md ul{margin:.2rem 0 .5rem;padding-left:1.3rem}.md li{margin:.2rem 0}.md p{margin:.4rem 0}
+.path-input{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:3px;background:#fff;overflow:hidden}
+.path-input:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px rgba(240,104,42,.18)}
+.path-input .root{background:#eef1f5;color:var(--muted);padding:.5rem .65rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88rem;white-space:nowrap;border-right:1px solid var(--line);display:flex;align-items:center}
+.path-input input[type=text]{border:0;border-radius:0;box-shadow:none;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9rem;min-width:0}
+.path-input input[type=text]:focus{box-shadow:none;outline:none}
+.folders{border:1px solid var(--line);border-top:0;border-radius:0 0 3px 3px;background:#fbfaf7;max-height:15rem;overflow:auto}
+.folders .where{font-size:.78rem;color:var(--muted);padding:.45rem .7rem;border-bottom:1px solid var(--line);font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
+.folders button{display:flex;align-items:center;gap:.5rem;width:100%;text-align:left;background:transparent;color:var(--text);border:0;border-bottom:1px solid #efece6;border-radius:0;padding:.45rem .7rem;font-weight:400;font-size:.9rem;font-family:ui-monospace,Menlo,Consolas,monospace}
+.folders button:hover{background:#fff3ec;color:var(--accent-d)}
+.folders button svg{flex:none;width:16px;height:16px;color:#8a96a6}
+.folders .empty{padding:.5rem .7rem;font-size:.85rem;color:var(--muted)}
+a.icon-link{display:inline-flex;align-items:center;justify-content:center;gap:.35rem;width:2.2rem;height:2.2rem;border:1px solid var(--line);border-radius:6px;color:var(--nav);background:#fff;position:relative;text-decoration:none}
+a.icon-link:hover{border-color:var(--accent);color:var(--accent)}
+a.icon-link svg{width:18px;height:18px}
+a.icon-link .dot{position:absolute;top:-4px;right:-4px;width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid #fff}
+ul.rules{margin:.4rem 0 0;padding-left:1.2rem}ul.rules li{margin:.3rem 0;font-size:.92rem}
 @media (max-width:760px){.shell{grid-template-columns:1fr}.side{padding:1rem}.brand{padding-bottom:.8rem}
 .side nav{flex-direction:row;flex-wrap:wrap}.side nav a,.side nav button{width:auto;padding:.5rem .75rem}.side nav .sep{display:none}
 .content{padding:1.3rem 1rem 2rem}h1{font-size:1.6rem}}
@@ -155,4 +171,31 @@ export function renderMarkdown(lines: string[]): string {
   }
   flushPara(); closeList();
   return `<div class="md">${out.join("\n")}</div>`;
+}
+
+const FOLDER_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`;
+const UP_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>`;
+const HOME_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10"/></svg>`;
+/** Icon of a connection's workspace (folder with sliders). */
+export const WORKSPACE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3"/><path d="M3 7v10a2 2 0 0 0 2 2h7"/><path d="M16 15h6M16 19h6"/><circle cx="19" cy="15" r="1.3" fill="currentColor"/><circle cx="18" cy="19" r="1.3" fill="currentColor"/></svg>`;
+
+/**
+ * Folder field: the root (home folder) shown before it and fixed, suggestions that follow what is typed (datalist,
+ * no script), and under it the sub-folders of the folder typed, each a button that opens it (the form is sent back
+ * with "browse", nothing is saved).
+ */
+export function folderField(o: { name: string; id: string; value: string; root: string; folders: string[]; placeholder?: string }): string {
+  const root = o.root.replace(/\/+$/, "") + "/";
+  const cur = o.value.replace(/^\/+|\/+$/g, "");
+  const prefix = cur ? cur + "/" : "";
+  const children = o.folders.filter((f) => f.startsWith(prefix) && f.length > prefix.length && !f.slice(prefix.length).includes("/")).slice(0, 200);
+  const known = !cur || o.folders.includes(cur);
+  const parent = cur.includes("/") ? cur.slice(0, cur.lastIndexOf("/")) : "";
+  const btn = (value: string, label: string, svg: string) => `<button type="submit" name="browse" value="${esc(value)}" formnovalidate>${svg}<span>${esc(label)}</span></button>`;
+  return `<div class="path-input"><span class="root">${esc(root)}</span><input id="${esc(o.id)}" type="text" name="${esc(o.name)}" value="${esc(cur)}" list="${esc(o.id)}-list" placeholder="${esc(o.placeholder ?? "")}" autocomplete="off" spellcheck="false"></div>
+<datalist id="${esc(o.id)}-list">${o.folders.slice(0, 1000).map((f) => `<option value="${esc(f)}"></option>`).join("")}</datalist>
+<div class="folders"><div class="where">${esc(root + prefix)}${known ? "" : " — dossier introuvable"}</div>
+${cur ? btn("", "Tout le dossier personnel", HOME_SVG) + btn(parent, parent ? `.. (${parent})` : ".. (dossier personnel)", UP_SVG) : ""}
+${children.length ? children.map((f) => btn(f, f.slice(prefix.length) + "/", FOLDER_SVG)).join("") : `<div class="empty">${o.folders.length ? "Aucun sous-dossier." : "Liste des dossiers indisponible : tape le chemin."}</div>`}
+</div>`;
 }

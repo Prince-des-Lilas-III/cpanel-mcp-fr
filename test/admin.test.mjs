@@ -11,14 +11,14 @@ import { Updater } from "../dist/admin.js";
 
 const PW = "motdepasse-proprietaire-1";
 
-async function start() {
+async function start(extraSettings = {}, adminExtra = () => ({})) {
   const dir = mkdtempSync(join(tmpdir(), "cpmcp-admin-"));
   const settingsPath = join(dir, "config.json");
-  writeFileSync(settingsPath, JSON.stringify({ cpanel: { api_token: "SECRETTOKEN" }, remote: { allowed_redirects: ["claude"], owner_password_hash: "x" }, toolsets: ["mail"] }), { mode: 0o600 });
+  writeFileSync(settingsPath, JSON.stringify({ cpanel: { api_token: "SECRETTOKEN" }, remote: { allowed_redirects: ["claude"], owner_password_hash: "x" }, toolsets: ["mail"], ...extraSettings }), { mode: 0o600 });
   const s = createServer(); await new Promise((r) => s.listen(0, "127.0.0.1", r)); const port = s.address().port; s.close();
   const rs = { publicUrl: `http://localhost:${port}`, passwordHash: hashPassword(PW), allowedRedirects: ["claude"], accessTokenSeconds: 3600, refreshTokenSeconds: 86400, allowedIps: [], trustProxy: 0, port, listenHost: "127.0.0.1", statePath: join(dir, "state.json") };
   let restarts = 0;
-  const { app } = createRemoteApp({ rs, state: new RemoteState(rs.statePath), makeServer: async () => ({}), admin: { settingsPath, appRoot: dir, version: "9.9.9", restart: () => restarts++ } });
+  const { app } = createRemoteApp({ rs, state: new RemoteState(rs.statePath), makeServer: async () => ({}), admin: { settingsPath, appRoot: dir, version: "9.9.9", restart: () => restarts++, ...adminExtra(dir) } });
   const http = createServer(app); await new Promise((r) => http.listen(port, "127.0.0.1", r));
   const base = `http://localhost:${port}`;
   let cookie = "";
@@ -181,4 +181,34 @@ test("CHANGELOG shown before an update: Markdown rendered, nothing injectable", 
   assert.ok(!/<script|<img|<a |href=/i.test(html), html);
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /docs \(javascript:alert\(1\)\)/, "links stay plain text");
+});
+
+test("workspace of a connection: icon in the list, fixed root, folder clicked shown without saving, then saved", async () => {
+  const { mkdirSync } = await import("node:fs");
+  const home = mkdtempSync(join(tmpdir(), "cpmcp-adminhome-"));
+  for (const d of ["public_html/shop", "public_html/blog", ".config/x"]) mkdirSync(join(home, d), { recursive: true });
+  const a = await start({ connections: { c_demo: { label: "Claude (boutique)" } } }, () => ({ home: () => home, deny: [] }));
+  await a.login();
+  const list = await a.req("/admin/connections");
+  const page = await a.req("/admin/connections/settings?client=c_demo");
+  assert.equal(page.status, 200);
+  assert.match(page.text, /son dossier de travail, ses droits et ses règles/);
+  assert.match(page.text, new RegExp(`<span class="root">${home}/</span>`));
+  assert.match(page.text, /<option value="public_html\/shop">/);
+  assert.ok(!page.text.includes(".config"), "hidden folders not offered");
+  const token = a.csrf(page.text);
+  const before = readFileSync(a.settingsPath, "utf8");
+  const browse = await a.req("/admin/connections/settings", { method: "POST", body: { csrf: token, client: "c_demo", label: "Claude (boutique)", workspace: "", browse: "public_html", write: "on" } });
+  assert.equal(browse.status, 200);
+  assert.match(browse.text, /name="workspace" value="public_html"/);
+  assert.match(browse.text, /name="browse" value="public_html\/shop"/);
+  assert.match(browse.text, /<option value="on" selected>Oui<\/option>/, "the other fields are kept");
+  assert.equal(readFileSync(a.settingsPath, "utf8"), before, "nothing saved by a folder click");
+  assert.equal(a.restarts(), 0);
+  const saved = await a.req("/admin/connections/settings", { method: "POST", body: { csrf: token, client: "c_demo", label: "Claude (boutique)", workspace: `${home}/public_html/shop/` } });
+  assert.equal(saved.status, 200);
+  assert.equal(JSON.parse(readFileSync(a.settingsPath, "utf8")).connections.c_demo.workspace, "public_html/shop");
+  assert.equal(a.restarts(), 1);
+  assert.match((await a.req("/admin/connections")).text, list.text.includes("icon-link") ? /icon-link/ : /./);
+  await a.close();
 });

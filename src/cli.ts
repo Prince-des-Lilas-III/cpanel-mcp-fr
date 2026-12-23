@@ -84,7 +84,7 @@ export async function runRemote() {
     makeServer,
     terminal: ctx.terminal,
     approvals: ctx.approvals,
-    admin: settings.adminPanel ? { settingsPath: settings.path, appRoot: connectorAppRoot(), version: VERSION, home: () => (ctx.home ?? `/home/${cfg.username}`).replace(/\/+$/, "") } : undefined,
+    admin: settings.adminPanel ? { settingsPath: settings.path, appRoot: connectorAppRoot(), version: VERSION, home: () => (ctx.home ?? `/home/${cfg.username}`).replace(/\/+$/, ""), deny: cfg.fileDenyPatterns } : undefined,
   });
   if (settings.adminPanel) say(`management panel: ${settings.remote.publicUrl}/admin (owner password)`);
   detected = await detect(ctx);

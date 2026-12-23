@@ -11,13 +11,12 @@
   "files": [
     "dist",
     "README.md",
-    "README.fr.md",
     "LICENSE",
-    "config.example.json",
+    "docs",
     "app.cjs",
     "scripts",
     "CHANGELOG.md",
-    "SECURITY.md"
+    ".github/SECURITY.md"
   ],
   "scripts": {
     "build": "tsc",

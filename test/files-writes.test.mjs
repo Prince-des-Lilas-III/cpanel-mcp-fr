@@ -41,7 +41,7 @@ function fakeFs({ oldCpanel = false } = {}) {
       "Variables/get_user_information": () => ok({ user: "demo", home: H }),
       "Features/list_features": () => ok({ filemanager: 1 }),
       "Fileman/list_files": () => ok([]),
-      "Fileman/get_file_information": () => { const e = fs.get(q.get("path")); return e ? ok({ type: e.type, nicemode: e.mode, size: (e.content ?? "").length, path: q.get("path") }) : ko(q.get("path").includes("fr-") ? "Le fichier « fr-x » n’est pas disponible." : "The file does not exist."); },
+      "Fileman/get_file_information": () => { if (q.get("path") === H) return ko(`Le fichier « ${H} » n’est pas disponible.`); const e = fs.get(q.get("path")); return e ? ok({ type: e.type, nicemode: e.mode, size: (e.content ?? "").length, path: q.get("path") }) : ko(q.get("path").includes("fr-") ? "Le fichier « fr-x » n’est pas disponible." : "The file does not exist."); },
       "Fileman/get_file_content": () => ok({ content: "" }),
       "Fileman/save_file_content": () => { fs.set(`${q.get("dir")}/${q.get("file")}`, { type: "file", mode: "0644", content: q.get("content") ?? "" }); return ok({ path: `${q.get("dir")}/${q.get("file")}` }); },
       "Fileman/rename_file": () => { if (oldCpanel) return ko("Unknown function “rename_file”"); const a = q.get("source"), b = q.get("destination"); if (fs.has(b)) return ko("The destination already exists."); fs.set(b, fs.get(a)); fs.delete(a); return ok({ src: a, dest: b }); },
@@ -178,4 +178,13 @@ test("a French cPanel's \"not available\" answer means the file is not there", a
   const c = await connect();
   const r = await c.call("files_folder_create", { path: "fr-dossier" });
   assert.equal(r.error, false, r.text);
+});
+
+test("a folder or file right in the home folder (cPanel gives no information on the home folder itself)", async () => {
+  const c = await connect();
+  const mk = await c.call("files_folder_create", { path: "test-mcp" });
+  assert.equal(mk.error, false, mk.text);
+  assert.ok(c.fake.fs.has("/home/demo/test-mcp"));
+  const f = await c.call("files_create", { path: "test-root.txt", content: "x" });
+  assert.equal(f.error, false, f.text);
 });

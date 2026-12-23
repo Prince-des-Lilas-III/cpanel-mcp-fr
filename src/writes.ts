@@ -302,6 +302,12 @@ async function infoOf(ctx: Context, abs: string): Promise<any | null> {
   catch (e) { if (e instanceof CpanelError && NOT_THERE.test(e.message)) return null; throw e; }
 }
 const refuse = (m: string) => new CpanelError(m, "api");
+/** Does this folder exist? The home folder always does (cPanel gives no information on the home folder itself). */
+async function folderExists(ctx: Context, abs: string): Promise<boolean> {
+  if (abs === homeDir(ctx)) return true;
+  const i = await infoOf(ctx, abs);
+  return !!i && (i.type === "dir" || i.type === "directory" || i.type === undefined);
+}
 const NAME = z.string().trim().min(1).max(255).refine((n) => !/[\/\0]/.test(n) && n !== "." && n !== "..", "a name, without / ");
 const modeOf = (info: any) => String(info?.nicemode ?? info?.mode ?? "").replace(/^0*(?=\d{3})/, "") || "?";
 
@@ -319,7 +325,7 @@ WRITE_TOOLS.push(
       const abs = resolvePath(ctx, path);
       if (await infoOf(ctx, abs)) throw refuse(`Something already exists at ${abs}: nothing done.`);
       const parent = abs.slice(0, abs.lastIndexOf("/")) || "/";
-      if (!(await infoOf(ctx, parent))) throw refuse(`The parent folder does not exist: ${parent}.`);
+      if (!(await folderExists(ctx, parent))) throw refuse(`The parent folder does not exist: ${parent}.`);
       return { summary: `Créer le dossier ${abs}`, details: [`Dans : ${parent}`], undo: "Supprimer ce dossier vide (gestionnaire de fichiers, ou files_delete quand il existera)", target: { paths: [abs] } };
     },
     async run(ctx, { path }) {
@@ -342,7 +348,7 @@ WRITE_TOOLS.push(
       const abs = resolvePath(ctx, path);
       if (await infoOf(ctx, abs)) throw refuse(`A file already exists at ${abs}: it is never overwritten.`);
       const dir = abs.slice(0, abs.lastIndexOf("/")) || "/";
-      if (!(await infoOf(ctx, dir))) throw refuse(`The folder does not exist: ${dir} (create it first with files_folder_create).`);
+      if (!(await folderExists(ctx, dir))) throw refuse(`The folder does not exist: ${dir} (create it first with files_folder_create).`);
       const text = String(content ?? "");
       const lines = text.split("\n");
       return {

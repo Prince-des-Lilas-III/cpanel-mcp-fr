@@ -2,6 +2,9 @@
 
 <!-- mcp-name: io.github.Prince-des-Lilas-III/cpanel-mcp-fr -->
 
+> [!IMPORTANT]
+> **Unofficial project.** This is an independent project, in no way affiliated with cPanel, L.L.C. or o2switch. It is not endorsed, sponsored or supported by either company. For any question about this connector, open an issue on this repository rather than contacting their support.
+
 **Read-only, safety-first [MCP](https://modelcontextprotocol.io) server for cPanel.** Lets an AI assistant (Claude, etc.) look at your hosting account — domains, SSL certificates, MySQL databases, files, Git repositories, email accounts and messages, DNS zone, error logs — through the official cPanel API (UAPI) and IMAP, **without ever changing anything**.
 
 🇫🇷 [Lire en français](README.fr.md)
@@ -1001,4 +1004,4 @@ Other ideas: create subdomains, databases, MySQL users and certificates; host pr
 
 ## License
 
-MIT — not affiliated with or endorsed by cPanel, L.L.C. cPanel® is a registered trademark of cPanel, L.L.C.
+MIT — unofficial project, in no way affiliated with or endorsed by cPanel, L.L.C. or o2switch. cPanel® is a registered trademark of cPanel, L.L.C. The o2switch name belongs to its owner. These names are used only to indicate compatibility.

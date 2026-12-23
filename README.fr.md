@@ -1,5 +1,8 @@
 # cpanel-mcp-fr
 
+> [!IMPORTANT]
+> **Projet non officiel.** Ce projet est indépendant et n'est aucunement affilié à cPanel, L.L.C. ni à o2switch. Il n'est ni approuvé, ni sponsorisé, ni pris en charge par ces sociétés. Pour toute question sur ce connecteur, ouvrez une *issue* sur ce dépôt plutôt que de contacter leur support.
+
 **Serveur [MCP](https://modelcontextprotocol.io) pour cPanel, en lecture seule et conçu pour la sécurité.** Il permet à un assistant IA (Claude, etc.) de consulter votre hébergement — domaines, certificats SSL, bases MySQL, fichiers, dépôts Git, comptes et messages e-mail, zone DNS, journaux d'erreurs — via l'API officielle de cPanel (UAPI) et IMAP, **sans jamais rien modifier**.
 
 🇬🇧 [Read in English](README.md)
@@ -999,4 +1002,4 @@ Autres pistes : créer des sous-domaines, bases, utilisateurs MySQL et certifica
 
 ## Licence
 
-MIT — projet sans lien avec cPanel, L.L.C. et non approuvé par elle. cPanel® est une marque déposée de cPanel, L.L.C.
+MIT — projet non officiel, aucunement affilié à cPanel, L.L.C. ni à o2switch, et non approuvé par ces sociétés. cPanel® est une marque déposée de cPanel, L.L.C. Le nom o2switch appartient à son propriétaire. Ces noms ne sont cités que pour indiquer la compatibilité.

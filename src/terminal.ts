@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { isDenied } from "./config.js";
 import { connectorConflicts } from "./connector.js";
 import { inWorkspace, workspaceOf } from "./workspace.js";
+import { branchOff } from "./rights.js";
 import type { Context } from "./tools.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -376,7 +377,7 @@ const callerOf = (extra: any) => String(extra?.authInfo?.clientId ?? "local");
 
 export function registerTerminalTools(server: McpServer, ctx: Context, svc: TerminalService, clientName: (id: string) => string) {
   const maxTimeout = ctx.settings!.terminal.timeoutSeconds;
-  server.registerTool(
+  if (!branchOff("terminal_command_run", ctx.branchesOff)) server.registerTool(
     "terminal_command_run",
     {
       title: "Run a shell command on the server (user approval)",
@@ -432,7 +433,7 @@ export function registerTerminalTools(server: McpServer, ctx: Context, svc: Term
     }
   );
 
-  server.registerTool(
+  if (!branchOff("terminal_history_list", ctx.branchesOff)) server.registerTool(
     "terminal_history_list",
     {
       title: "Commands run and approvals",
@@ -450,7 +451,7 @@ export function registerTerminalTools(server: McpServer, ctx: Context, svc: Term
     }
   );
 
-  server.registerTool(
+  if (!branchOff("terminal_permissions_revoke", ctx.branchesOff)) server.registerTool(
     "terminal_permissions_revoke",
     {
       title: "Withdraw terminal permissions",

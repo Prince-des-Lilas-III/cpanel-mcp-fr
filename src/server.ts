@@ -10,6 +10,7 @@ import { detect } from "./detection.js";
 import { Context, ToolDef, TOOLS } from "./tools.js";
 import { branchOf, expandToolsets, toolsetAllows } from "./toolsets.js";
 import { homeDir, workspaceOf } from "./workspace.js";
+import { branchOff } from "./rights.js";
 
 export const VERSION = "0.29.0";
 const MAX_OUTPUT = 60_000;
@@ -65,7 +66,10 @@ export async function buildServer(ctx: Context, pre?: Detected) {
   // This connection's own profile and turned-off tools (chosen among the tools the connector offers).
   const own = ctx.connection?.own;
   const ownSets = own?.toolsets?.length ? expandToolsets(own.toolsets, new Set(TOOLS.map((t) => branchOf(t.name)))).branches : undefined;
-  const tools = detected.filter((t) => toolsetAllows(t.name, ownSets) && !ctx.cfg.disabledTools.has(t.name));
+  const offLists = [ctx.settings?.branchesOff, own?.branchesOff];
+  const isOff = (name: string) => !!branchOff(name, ...offLists);
+  ctx.branchesOff = offLists.flatMap((l) => l ?? []);
+  const tools = detected.filter((t) => toolsetAllows(t.name, ownSets) && !ctx.cfg.disabledTools.has(t.name) && !isOff(t.name));
   ctx.detection = {
     available: ["capabilities_get", "workspace_info_get", ...(pg.enabled ? ["output_page_get"] : []), ...tools.map((t) => t.name)],
     unavailable: ((detection as any).tools ?? []).filter((t: any) => t.status !== "available").map((t: any) => ({ tool: t.name, reason: t.reason ?? t.status })),
@@ -135,6 +139,7 @@ export async function buildServer(ctx: Context, pre?: Detected) {
               },
               rights: {
                 profile: own?.toolsets ?? ctx.cfg.toolsets ?? ctx.settings?.toolsets ?? "everything the connector offers",
+                branches_turned_off: ctx.branchesOff ?? [],
                 tools_turned_off: [...ctx.cfg.disabledTools],
                 write_tools: writeEnabled(ctx),
                 terminal: !!ctx.terminal,
@@ -199,13 +204,13 @@ export async function buildServer(ctx: Context, pre?: Detected) {
   for (const t of tools) add(t);
   if (writeEnabled(ctx)) {
     const available = new Set(ctx.detection.available);
-    const offered = WRITE_TOOLS.filter((w) => available.has(w.requires) && !ctx.cfg.disabledTools.has(w.name));
+    const offered = WRITE_TOOLS.filter((w) => available.has(w.requires) && !ctx.cfg.disabledTools.has(w.name) && !isOff(w.name));
     const names = registerWriteTools(server, ctx, offered, new ChangeHistory(historyPath(ctx)));
     for (const n of names) if (!ctx.detection.available.includes(n)) ctx.detection.available.push(n);
   }
   if (ctx.terminal) {
     registerTerminalTools(server, ctx, ctx.terminal, ctx.clientName ?? ((id) => id));
-    if (!ctx.detection.available.includes("terminal_command_run")) ctx.detection.available.push(...TERMINAL_TOOLS);
+    for (const n of TERMINAL_TOOLS) if (!isOff(n) && !ctx.detection.available.includes(n)) ctx.detection.available.push(n);
   }
   // Only useful when a profile hides tools. They need a confirmation window, hence a session:
   // not in remote (stateless) mode yet.

@@ -31,6 +31,8 @@ export interface Context {
   workspace?: string;
   /** Why the workspace setting was refused (then nothing is reachable) */
   workspaceError?: string;
+  /** Branches turned off for this connection (general + its own) */
+  branchesOff?: string[];
   cfg: Config;
   /** Filled by detection: main domain and home directory of the account */
   mainDomain?: string;

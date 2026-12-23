@@ -17,6 +17,7 @@ import { connectorConflicts, type ConnectorTarget } from "./connector.js";
 import { asList, type Context } from "./tools.js";
 import { listOutbox } from "./outbox.js";
 import { scrub } from "./secrets.js";
+import { branchOff } from "./rights.js";
 import { homeDir, inWorkspace, workspaceOf } from "./workspace.js";
 
 /** Paths of an action that are outside the connection's workspace (relative paths start from the home folder). */
@@ -189,7 +190,8 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
 
   // Preview of an action without doing it (and how to undo it, with the last time it was done).
   const byName = new Map(tools.map((t) => [t.name, t]));
-  if (tools.length) {
+  const on = (name: string) => !branchOff(name, ctx.branchesOff);
+  if (tools.length && on("diagnostics_impact_get")) {
     server.registerTool(
       "diagnostics_impact_get",
       {
@@ -232,7 +234,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
     names.push("diagnostics_impact_get");
   }
 
-  server.registerTool(
+  if (on("outbox_files_list")) server.registerTool(
     "outbox_files_list",
     {
       title: "Files waiting in the outbox",
@@ -246,9 +248,9 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
       return text(JSON.stringify({ ...r, note: r.exists ? undefined : "The outbox does not exist yet: the user creates this folder and puts the files there." }, null, 2));
     }
   );
-  names.push("outbox_files_list");
+  if (on("outbox_files_list")) names.push("outbox_files_list");
 
-  server.registerTool(
+  if (on("history_changes_list")) server.registerTool(
     "history_changes_list",
     {
       title: "Changes made through the connector",
@@ -258,7 +260,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
     },
     async ({ limit, tool }: { limit: number; tool?: string }) => text(JSON.stringify(history.list(limit ?? 30, tool), null, 2))
   );
-  names.push("history_changes_list");
+  if (on("history_changes_list")) names.push("history_changes_list");
   return names;
 }
 

@@ -257,3 +257,74 @@ test("panel: folders offered (hidden, dependencies and blocked folders left out)
   assert.ok(!/<script/i.test(html));
   assert.ok(!html.includes('value="a/b"') || true);
 });
+
+test("rights by branch: a branch or a sub-branch turned off removes its tools (general, then per connection)", async () => {
+  const { branchOff, branchKeys } = await import("../dist/rights.js");
+  assert.deepEqual(branchKeys("email_accounts_list"), { branch: "email", sub: "accounts" });
+  assert.deepEqual(branchKeys("files_list"), { branch: "files", sub: undefined });
+  assert.equal(branchOff("email_accounts_list", ["email/accounts"]), "email/accounts");
+  assert.equal(branchOff("email_filters_list", ["email/accounts"]), undefined);
+  assert.equal(branchOff("files_read", undefined, ["files"]), "files");
+  assert.equal(branchOff("capabilities_get", ["capabilities"]), undefined, "orientation tools are never off");
+
+  const { open } = await setup({ write: { enabled: true }, branches_off: ["mysql"], connections: { c1: { branches_off: ["files/info"] } } });
+  const c1 = await open("c1");
+  const names = await c1.names();
+  assert.ok(!names.includes("mysql_databases_list"), "off for everyone");
+  assert.ok(names.includes("files_list"));
+  assert.ok(!names.includes("files_info_get"), "sub-branch off for this connection");
+  assert.ok(names.includes("workspace_info_get") && names.includes("capabilities_get"));
+  const info = (await c1.call("workspace_info_get")).json;
+  assert.deepEqual(info.workspace.rights.branches_turned_off, ["mysql", "files/info"]);
+  const c2 = await open("c2");
+  assert.ok((await c2.names()).includes("files_info_get"), "other connections keep it");
+  const { open: open2 } = await setup({ write: { enabled: true }, connections: { c3: { branches_off: ["history", "outbox", "diagnostics/impact"] } } });
+  const n3 = await (await open2("c3")).names();
+  assert.ok(!n3.includes("history_changes_list") && !n3.includes("outbox_files_list"));
+});
+
+test("panel rights: switches per branch and sub-branch, greyed tools with their reason, only differences saved", async () => {
+  const { rightsBlock, offFromForm, applyConnectionForm, applySettingsForm, offByToolsets } = await import("../dist/admin.js");
+  const catalog = [
+    { name: "capabilities_get", kind: "read", available: true },
+    { name: "files_list", kind: "read", available: true },
+    { name: "files_info_get", kind: "read", available: true },
+    { name: "email_messages_list", kind: "read", available: false, reason: "No mailbox password configured (settings file: x)." },
+    { name: "calendars_delegates_list", kind: "read", available: false, reason: "CCS::list_delegates failed: Failed to load module “CCS”" },
+    { name: "ssl_autossl_problems_get", kind: "read", available: false, reason: "You do not have the feature «autossl»." },
+    { name: "cron_email_get", kind: "read", available: true },
+    { name: "cron_email_set", kind: "write", available: true },
+    { name: "terminal_command_run", kind: "terminal", available: true },
+  ];
+  const html = rightsBlock({ catalog, off: ["email", "files/info"], locked: ["ssl"], write: { name: "write", on: false, note: "Réglage général : désactivé" }, terminal: { name: "terminal", on: true }, disabledTools: ["files_list"] });
+  assert.ok(!/<script/i.test(html));
+  assert.match(html, /name="br" value="files"[^>]*checked/);
+  assert.doesNotMatch(html, /name="br" value="email"[^>]*checked/);
+  assert.doesNotMatch(html, /name="br" value="files\/info"[^>]*checked/);
+  assert.match(html, /name="br" value="ssl" disabled/, "off in the general settings: locked");
+  assert.match(html, /class="chip off" title="Boîte mail non configurée[^"]*">email_messages_list<span class="tag">IMAP/);
+  assert.match(html, /chip off" title="API annexe non disponible[^"]*">calendars_delegates_list<span class="tag">API/);
+  assert.match(html, /chip off" title="Fonction absente de ce compte[^"]*">ssl_autossl_problems_get<span class="tag">compte/);
+  assert.match(html, /class="chip w"[^>]*>cron_email_set<span class="tag">écriture/);
+  assert.match(html, /chip off" title="Exclu[^"]*">files_list/);
+  assert.match(html, /class="switch sw-write"><input type="checkbox" name="write" value="on"><span/);
+  assert.match(html, /Toujours disponibles<\/h3><div class="chips"><span class="chip"[^>]*>capabilities_get/);
+  assert.ok(!/name="br" value="capabilities"/.test(html), "no switch for always-on tools");
+
+  assert.deepEqual(offFromForm({ br: ["files", "cron", "cron/email"] }, catalog, ["ssl"]), ["calendars", "calendars/delegates", "email", "email/messages", "files/info", "terminal", "terminal/command"]);
+  // connection: only what differs from the general settings is stored
+  const raw = { write: { enabled: false }, terminal: { enabled: true }, branches_off: ["ssl"] };
+  const all = { br: ["files", "files/info", "email", "email/messages", "calendars", "calendars/delegates", "cron", "cron/email", "terminal", "terminal/command"] };
+  assert.deepEqual(applyConnectionForm(raw, "c1", { rights_form: "1", ...all, terminal: "on" }, "/home/demo", catalog), []);
+  assert.deepEqual(raw.connections.c1, {}, "same as the general settings: nothing of its own");
+  applyConnectionForm(raw, "c1", { rights_form: "1", br: all.br.filter((k) => !k.startsWith("email")), write: "on" }, "/home/demo", catalog);
+  assert.deepEqual(raw.connections.c1, { branches_off: ["email", "email/messages"], write: true, terminal: false });
+  // general settings: switches replace the old profile
+  const g = { toolsets: ["mail"], remote: {} };
+  assert.deepEqual(offByToolsets(catalog, ["mail"]).sort(), ["cron", "files", "ssl", "terminal"]);
+  assert.deepEqual(applySettingsForm(g, { redirects: "claude", access_minutes: "60", refresh_days: "30", terminal_timeout: "60", terminal_output: "64", pagination_ttl: "10", rights_form: "1", br: ["files", "files/info", "cron", "cron/email"], write_enabled: "on" }, "/home/demo", catalog), []);
+  assert.equal(g.toolsets, undefined);
+  assert.deepEqual(g.branches_off, ["calendars", "calendars/delegates", "email", "email/messages", "ssl", "ssl/autossl", "terminal", "terminal/command"]);
+  assert.equal(g.write.enabled, true);
+  assert.equal(g.terminal.enabled, false);
+});

@@ -188,6 +188,7 @@ test("workspace of a connection: icon in the list, fixed root, folder clicked sh
   const home = mkdtempSync(join(tmpdir(), "cpmcp-adminhome-"));
   for (const d of ["public_html/shop", "public_html/blog", ".config/x"]) mkdirSync(join(home, d), { recursive: true });
   const a = await start({ connections: { c_demo: { label: "Claude (boutique)" } } }, () => ({ home: () => home, deny: [] }));
+  try {
   await a.login();
   const list = await a.req("/admin/connections");
   const page = await a.req("/admin/connections/settings?client=c_demo");
@@ -202,7 +203,7 @@ test("workspace of a connection: icon in the list, fixed root, folder clicked sh
   assert.equal(browse.status, 200);
   assert.match(browse.text, /name="workspace" value="public_html"/);
   assert.match(browse.text, /name="browse" value="public_html\/shop"/);
-  assert.match(browse.text, /<option value="on" selected>Oui<\/option>/, "the other fields are kept");
+  assert.match(browse.text, /name="write" value="on" checked/, "the other fields are kept");
   assert.equal(readFileSync(a.settingsPath, "utf8"), before, "nothing saved by a folder click");
   assert.equal(a.restarts(), 0);
   const saved = await a.req("/admin/connections/settings", { method: "POST", body: { csrf: token, client: "c_demo", label: "Claude (boutique)", workspace: `${home}/public_html/shop/` } });
@@ -210,5 +211,5 @@ test("workspace of a connection: icon in the list, fixed root, folder clicked sh
   assert.equal(JSON.parse(readFileSync(a.settingsPath, "utf8")).connections.c_demo.workspace, "public_html/shop");
   assert.equal(a.restarts(), 1);
   assert.match((await a.req("/admin/connections")).text, list.text.includes("icon-link") ? /icon-link/ : /./);
-  await a.close();
+  } finally { await a.close(); }
 });

@@ -12,7 +12,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join } from "node:path";
 import express, { type Express, type Request, type Response } from "express";
 import { REDIRECT_PRESETS, SPECIAL_REDIRECTS, updateSettingsFile } from "./settings.js";
-import { TOOLSET_PRESETS } from "./toolsets.js";
+import { expandToolsets, TOOLSET_PRESETS } from "./toolsets.js";
+import { allKeys, ALWAYS_ON, branchKeys, reasonLabel, rightsTree, type CatalogEntry } from "./rights.js";
 import { credentials, esc, folderField, page, renderMarkdown, WORKSPACE_ICON } from "./ui.js";
 import { isDenied } from "./config.js";
 
@@ -37,6 +38,75 @@ export interface AdminOptions {
   home?: () => string;
   /** Blocked paths (deny list, connector's folders): never offered as working folders */
   deny?: string[];
+  /** Every tool of the connector with its availability on this account (for the rights switches) */
+  catalog?: () => CatalogEntry[];
+}
+
+// ---------------------------------------------------------------- rights by branch (switches, no script)
+
+/** Branches turned off by an old profile setting ("toolsets"), to show the switches as they work today. */
+export function offByToolsets(catalog: CatalogEntry[], toolsets?: string[]): string[] {
+  if (!toolsets?.length) return [];
+  const branches = [...new Set(catalog.filter((t) => !ALWAYS_ON.has(t.name)).map((t) => branchKeys(t.name).branch))].filter((b) => b !== "account");
+  const allowed = expandToolsets(toolsets, new Set(branches)).branches;
+  return branches.filter((b) => !allowed.has(b));
+}
+
+/** What the switches of a form turn off (locked keys, off in the general settings, are not this form's). */
+export function offFromForm(body: any, catalog: CatalogEntry[], locked: string[] = []): string[] {
+  const checked = new Set(list(body.br));
+  const isLocked = (k: string) => locked.includes(k) || locked.includes(k.split("/")[0]);
+  return allKeys(catalog).filter((k) => !checked.has(k) && !isLocked(k)).sort();
+}
+
+export interface RightsView {
+  catalog: CatalogEntry[];
+  /** Keys switched off in this form */
+  off: string[];
+  /** Keys off in the general settings (connection page): shown off and locked */
+  locked?: string[];
+  write: { name: string; on: boolean; note?: string };
+  terminal: { name: string; on: boolean; note?: string };
+  disabledTools?: string[];
+}
+
+export function rightsBlock(v: RightsView): string {
+  const tree = rightsTree(v.catalog);
+  const locked = new Set(v.locked ?? []);
+  const off = new Set(v.off);
+  const excluded = new Set(v.disabledTools ?? []);
+  const sw = (name: string, value: string, on: boolean, lockedKey: boolean, label: string, small = false) =>
+    `<label class="switch${small ? " small" : ""}" title="${esc(lockedKey ? `${label} : désactivé dans les réglages généraux` : label)}"><input type="checkbox" name="${esc(name)}" value="${esc(value)}"${on && !lockedKey ? " checked" : ""}${lockedKey ? " disabled" : ""}><span class="knob"></span></label>`;
+  const chip = (t: CatalogEntry) => {
+    const cls = ["chip", t.kind === "write" ? "w" : "", t.kind === "terminal" ? "t" : ""];
+    let tag = "", tip = t.kind === "write" ? "Modifie le compte : demande le droit d'écriture" : t.kind === "terminal" ? "Demande le terminal" : "Lecture";
+    if (!t.available) { const l = reasonLabel(t.reason); cls.push("off"); tag = l.tag; tip = l.text; }
+    else if (excluded.has(t.name)) { cls.push("off"); tag = "exclu"; tip = "Exclu un par un (liste ci-dessous)"; }
+    else if (t.kind === "write") tag = "écriture";
+    else if (t.kind === "terminal") tag = "terminal";
+    return `<span class="${cls.filter(Boolean).join(" ")}" title="${esc(tip)}">${esc(t.name)}${tag ? `<span class="tag">${esc(tag)}</span>` : ""}</span>`;
+  };
+  const branchHtml = (n: ReturnType<typeof rightsTree>["categories"][number]["nodes"][number]) => {
+    const all = [...n.tools, ...n.subs.flatMap((x) => x.tools)];
+    const usable = all.filter((t) => t.available).length;
+    const bLocked = locked.has(n.branch);
+    const bOn = !off.has(n.branch) && !bLocked;
+    const interesting = !bOn || n.subs.some((x) => off.has(`${n.branch}/${x.sub}`) || locked.has(`${n.branch}/${x.sub}`)) || usable < all.length;
+    return `<details class="branch"${interesting ? " open" : ""}><summary><span class="bname">${esc(n.label)} <code class="muted" style="font-weight:400">${esc(n.branch)}</code></span><span class="count">${usable}/${all.length} disponible${usable > 1 ? "s" : ""}</span>${sw("br", n.branch, bOn, bLocked, n.label)}</summary>
+<div class="bbody">${n.tools.length ? `<div class="sub"><span class="sname">(branche)</span><span class="chips">${n.tools.map(chip).join("")}</span></div>` : ""}
+${n.subs.map((x) => { const key = `${n.branch}/${x.sub}`; const l = bLocked || locked.has(key); return `<div class="sub">${sw("br", key, !off.has(key) && !l, l, key, true)}<span class="sname">${esc(x.sub)}</span><span class="chips">${x.tools.map(chip).join("")}</span></div>`; }).join("")}
+</div></details>`;
+  };
+  return `<div class="rights"><input type="hidden" name="rights_form" value="1">
+<div class="master">
+<div><label class="switch sw-write"><input type="checkbox" name="${esc(v.write.name)}" value="on"${v.write.on ? " checked" : ""}><span class="knob"></span><span>Droit d'écriture</span></label>${v.write.note ? `<div class="muted" style="font-size:.78rem;margin:.25rem 0 0 2.95rem">${esc(v.write.note)}</div>` : ""}</div>
+<div><label class="switch sw-terminal"><input type="checkbox" name="${esc(v.terminal.name)}" value="on"${v.terminal.on ? " checked" : ""}><span class="knob"></span><span>Terminal</span></label>${v.terminal.note ? `<div class="muted" style="font-size:.78rem;margin:.25rem 0 0 2.95rem">${esc(v.terminal.note)}</div>` : ""}</div>
+</div>
+<p class="muted" style="margin:.2rem 0 .6rem">Chaque modification et chaque commande restent soumises à ton accord. Un outil grisé n'est pas proposé à l'IA :</p>
+<div class="legend"><span><span class="chip">lecture</span> proposé</span><span><span class="chip w">outil<span class="tag">écriture</span></span> demande le droit d'écriture</span><span><span class="chip off">outil<span class="tag">IMAP</span></span> boîte mail non configurée</span><span><span class="chip off">outil<span class="tag">API</span></span> API annexe non disponible</span><span><span class="chip off">outil<span class="tag">compte</span></span> fonction absente du compte</span><span>branche coupée : tout est grisé</span></div>
+<h3>Toujours disponibles</h3><div class="chips">${tree.always.map(chip).join("")}</div>
+${tree.categories.map((c) => `<h3>${esc(c.label)}</h3>${c.nodes.map(branchHtml).join("")}`).join("")}
+</div>`;
 }
 
 /**
@@ -302,7 +372,7 @@ export const CONNECTION_ID_RE = /^[A-Za-z0-9_:.@-]{1,120}$/;
 const TRI = (v: unknown): boolean | undefined => (v === "on" ? true : v === "off" ? false : undefined);
 
 /** Applies the form of one connection to the raw settings; returns errors (nothing written when there are some). */
-export function applyConnectionForm(raw: any, id: string, body: any, home?: string): string[] {
+export function applyConnectionForm(raw: any, id: string, body: any, home?: string, catalog: CatalogEntry[] = []): string[] {
   const errors: string[] = [];
   if (!CONNECTION_ID_RE.test(id)) return ["Connexion inconnue."];
   if (body.reset === "1") {
@@ -324,9 +394,22 @@ export function applyConnectionForm(raw: any, id: string, body: any, home?: stri
   const c: any = {};
   if (label) c.label = label;
   if (ws) c.workspace = ws.replace(/\/+$/, "");
-  if (toolsets.length) c.toolsets = toolsets;
+  if (toolsets.length && body.rights_form !== "1") c.toolsets = toolsets;
   if (disabled.length) c.disabled_tools = disabled;
-  for (const k of ["write", "terminal", "pagination"]) { const v = TRI(body[k]); if (v !== undefined) c[k] = v; }
+  if (body.rights_form === "1") {
+    // Switches: kept only where they differ from the general settings, so the rest keeps following them.
+    delete c.toolsets;
+    const prev = raw.connections?.[id] ?? {};
+    const locked: string[] = Array.isArray(raw.branches_off) ? raw.branches_off : [];
+    const offOwn = catalog.length ? offFromForm(body, catalog, locked) : prev.branches_off ?? [];
+    if (offOwn.length) c.branches_off = offOwn;
+    const w = body.write === "on", t = body.terminal === "on";
+    if (w !== (raw.write?.enabled === true)) c.write = w;
+    if (t !== (raw.terminal?.enabled === true)) c.terminal = t;
+    const pg = TRI(body.pagination); if (pg !== undefined) c.pagination = pg;
+  } else {
+    for (const k of ["write", "terminal", "pagination"]) { const v = TRI(body[k]); if (v !== undefined) c[k] = v; }
+  }
   if (timeout !== undefined) c.terminal_timeout_seconds = timeout;
   raw.connections = raw.connections && typeof raw.connections === "object" ? raw.connections : {};
   raw.connections[id] = c;
@@ -334,7 +417,7 @@ export function applyConnectionForm(raw: any, id: string, body: any, home?: stri
 }
 
 /** Applies the form to the raw settings; returns errors (nothing written when there are some). */
-export function applySettingsForm(raw: any, body: any, home?: string): string[] {
+export function applySettingsForm(raw: any, body: any, home?: string, catalog: CatalogEntry[] = []): string[] {
   const errors: string[] = [];
   const redirects = list(body.redirects).filter((x) => PRESET_NAMES.includes(x));
   const extra = lines(body.redirects_extra);
@@ -365,7 +448,14 @@ export function applySettingsForm(raw: any, body: any, home?: string): string[] 
   else delete raw.remote.owner_username;
   raw.remote.access_token_seconds = access * 60;
   raw.remote.refresh_token_seconds = refresh * 86400;
-  if (toolsets.length) raw.toolsets = toolsets;
+  if (body.rights_form === "1") {
+    delete raw.toolsets;
+    if (catalog.length) {
+      const off = offFromForm(body, catalog);
+      if (off.length) raw.branches_off = off;
+      else delete raw.branches_off;
+    }
+  } else if (toolsets.length) raw.toolsets = toolsets;
   else delete raw.toolsets;
   raw.terminal = { ...(raw.terminal ?? {}), enabled: body.terminal_enabled === "on", timeout_seconds: tTimeout, max_output_kb: tOut };
   raw.connector_protection = { ...(raw.connector_protection ?? {}), ask: body.connector_ask === "on" };
@@ -449,7 +539,7 @@ ${credentials(username)}
 <div class="card"><div class="head">État du connecteur</div><div class="body"><dl class="facts">
 <dt>Version installée</dt><dd><strong>${esc(o.version)}</strong> · Node.js ${esc(process.version)} · en marche depuis ${Math.round(process.uptime() / 60)} min</dd>
 <dt>Assistants autorisés</dt><dd>${esc((raw.remote?.allowed_redirects ?? ["claude"]).join(", "))}</dd>
-<dt>Profil d'outils</dt><dd>${esc(raw.toolsets?.join(", ") ?? "tous les outils")}</dd>
+<dt>Branches coupées</dt><dd>${esc((raw.branches_off ?? []).join(", ") || (raw.toolsets ? `profil ${raw.toolsets.join(", ")}` : "aucune"))}</dd>
 <dt>Outils d'écriture</dt><dd>${raw.write?.enabled ? "activés" : "désactivés"}</dd>
 <dt>Terminal</dt><dd>${raw.terminal?.enabled ? "activé" : "désactivé"}${t ? ` · durées en cours : ${t.grants.filter((g) => g.until > Date.now()).length} · lecture sans risque : ${t.safeApproved ? "accordée à tous" : t.safeFor.length ? `accordée à ${t.safeFor.length} connexion(s)` : "demandée la 1re fois"}` : ""}</dd>
 <dt>Connexions</dt><dd>${c.oauth.length} assistant(s), ${c.keys.length} clé(s) fixe(s)</dd>
@@ -468,6 +558,7 @@ ${job ? `<dt>Dernière mise à jour</dt><dd>${esc(job.state === "done" ? "réuss
   // --- settings
   const homeOf = () => o.home?.() ?? "~";
   const folders = () => (o.home ? listFolders(o.home(), o.deny ?? []) : []);
+  const cat = () => o.catalog?.() ?? [];
   const settingsPage = (csrf: string, raw: any, errors: string[] = [], saved = false) => {
     const redirects: string[] = raw.remote?.allowed_redirects ?? ["claude"];
     const extra = redirects.filter((r) => !PRESET_NAMES.includes(r));
@@ -486,18 +577,18 @@ ${PRESET_NAMES.map((p) => `<label class="check"><input type="checkbox" name="red
 <label>Adresses IP autorisées pour les assistants (une par ligne, vide = toutes)<textarea name="allowed_ips" rows="2">${esc((raw.remote?.allowed_ips ?? []).join("\n"))}</textarea></label>
 <label>Durée du jeton d'accès (minutes) <input type="number" name="access_minutes" min="5" max="1440" value="${Math.round((raw.remote?.access_token_seconds ?? 3600) / 60)}"></label>
 <label>Durée d'une connexion sans utilisation (jours) <input type="number" name="refresh_days" min="1" max="365" value="${Math.round((raw.remote?.refresh_token_seconds ?? 30 * 86400) / 86400)}"></label></fieldset>
-<fieldset><legend>Outils proposés à l'IA</legend><p>Aucun profil coché = tous les outils.</p>
-${Object.keys(TOOLSET_PRESETS).map((p) => `<label class="check"><input type="checkbox" name="toolsets" value="${p}"${chk(ts.includes(p))}> ${p}</label>`).join("")}
+<fieldset><legend>Droits des IA (par défaut)</legend>
+${rightsBlock({ catalog: cat(), off: [...(raw.branches_off ?? []), ...offByToolsets(cat(), raw.toolsets)], write: { name: "write_enabled", on: raw.write?.enabled === true }, terminal: { name: "terminal_enabled", on: raw.terminal?.enabled === true } })}
+<p class="muted">S'applique à toutes les IA ; chacune peut avoir moins de branches dans son espace de travail (Connexions). Une branche coupée ici ne peut pas être rallumée pour une IA.</p></fieldset>
+<fieldset><legend>Règles (par défaut)</legend>
 <label class="check"><input type="checkbox" name="pagination_enabled"${chk(raw.pagination?.enabled !== false)}> Couper les longs résultats en pages</label>
 <label>Conservation des pages (minutes) <input type="number" name="pagination_ttl" min="1" max="60" value="${raw.pagination?.ttl_minutes ?? 10}"></label></fieldset>
 <fieldset><legend>Dossier de travail par défaut</legend>
 <label for="ws">Dossier où les IA peuvent voir et modifier des fichiers</label>
 ${folderField({ name: "workspace", id: "ws", value: relFolder(raw.workspace ?? "", homeOf()), root: homeOf(), folders: folders(), placeholder: "vide = tout le dossier personnel" })}
 <p class="muted">Fait partie de l'espace de travail de chaque IA, avec ses droits et ses règles. Une IA peut avoir son propre dossier (Connexions, icône <em>espace de travail</em>). L'IA connaît son chemin absolu (<code>workspace_info_get</code>).</p></fieldset>
-<fieldset><legend>Outils d'écriture (v2)</legend>
-<label class="check"><input type="checkbox" name="write_enabled"${chk(raw.write?.enabled === true)}> Proposer les outils qui modifient le compte (chaque action demande ton accord sur une page protégée par ton mot de passe ; tout est noté dans l'historique)</label></fieldset>
 <fieldset><legend>Terminal</legend>
-<label class="check"><input type="checkbox" name="terminal_enabled"${chk(raw.terminal?.enabled === true)}> Activer le terminal (chaque commande demande ton accord sur une page protégée par ton mot de passe)</label>
+<p class="muted" style="margin-top:.8rem">Le terminal s'active avec son commutateur dans « Droits ».</p>
 <label>Délai maximal d'une commande (secondes) <input type="number" name="terminal_timeout" min="5" max="600" value="${raw.terminal?.timeout_seconds ?? 60}"></label>
 <label>Sortie maximale (Ko) <input type="number" name="terminal_output" min="4" max="512" value="${raw.terminal?.max_output_kb ?? 64}"></label></fieldset>
 <fieldset><legend>Protection du connecteur</legend>
@@ -519,12 +610,12 @@ ${folderField({ name: "workspace", id: "ws", value: relFolder(raw.workspace ?? "
     if (typeof req.body?.browse === "string") {
       // A folder was clicked: show the form again with that folder, nothing saved.
       const view = JSON.parse(JSON.stringify(raw));
-      applySettingsForm(view, { ...req.body, workspace: req.body.browse }, o.home?.());
+      applySettingsForm(view, { ...req.body, workspace: req.body.browse }, o.home?.(), cat());
       view.workspace = relFolder(req.body.browse, o.home?.());
       send(res, 200, settingsPage(csrf, view));
       return;
     }
-    const errors = applySettingsForm(raw, req.body ?? {}, o.home?.());
+    const errors = applySettingsForm(raw, req.body ?? {}, o.home?.(), cat());
     if (errors.length) { send(res, 400, settingsPage(csrf, readRaw(o.settingsPath), errors)); return; }
     updateSettingsFile(o.settingsPath, (r) => { Object.keys(r).forEach((k) => delete r[k]); Object.assign(r, raw); });
     restart();
@@ -572,11 +663,13 @@ ${btn("terminal", "all", "Retirer toutes les autorisations du terminal")}` : ""}
     if (String(b.label ?? "").trim()) c.label = String(b.label).trim();
     const ws = relFolder(String(b.browse ?? b.workspace ?? ""), o.home?.());
     if (ws) c.workspace = ws;
-    const sets = list(b.toolsets).filter((x) => TOOLSET_PRESETS[x]);
-    if (sets.length) c.toolsets = sets;
+    const raw = readRaw(o.settingsPath);
+    c.branches_off = offFromForm(b, cat(), raw.branches_off ?? []);
     const dis = lines(b.disabled_tools);
     if (dis.length) c.disabled_tools = dis;
-    for (const k of ["write", "terminal", "pagination"]) { const v = TRI(b[k]); if (v !== undefined) c[k] = v; }
+    c.write = b.write === "on";
+    c.terminal = b.terminal === "on";
+    const pg = TRI(b.pagination); if (pg !== undefined) c.pagination = pg;
     if (/^\d+$/.test(String(b.terminal_timeout ?? "").trim())) c.terminal_timeout_seconds = Number(b.terminal_timeout);
     return c;
   };
@@ -585,14 +678,13 @@ ${btn("terminal", "all", "Retirer toutes les autorisations du terminal")}` : ""}
     const name = c.label ?? connName(id);
     const tri = (n: string, v: boolean | undefined, general: boolean) =>
       `<select name="${n}"><option value=""${v === undefined ? " selected" : ""}>Réglage général (${general ? "oui" : "non"})</option><option value="on"${v === true ? " selected" : ""}>Oui</option><option value="off"${v === false ? " selected" : ""}>Non</option></select>`;
-    const sets: string[] = c.toolsets ?? [];
     const general = raw.workspace ? relFolder(raw.workspace, o.home?.()) : "";
     return layout(`Espace de travail`, `
 ${saved ? `<div class="ok"><p>Enregistré. Le connecteur redémarre : cet espace de travail s'applique à la prochaine demande de l'assistant.</p></div>` : ""}
 ${view ? `<div class="note"><p>Dossier choisi : pense à <strong>enregistrer</strong>.</p></div>` : ""}
 ${errors.length ? `<div class="warn">${errors.map((e) => `<p class="err">${esc(e)}</p>`).join("")}</div>` : ""}
 <p><strong>${esc(name)}</strong> <span class="muted">(${esc(connName(id) === id ? id : `${connName(id)} · ${id}`)})</span></p>
-<p>L'espace de travail d'un assistant, c'est <strong>son dossier de travail, ses droits et ses règles</strong>. Un champ vide reprend le réglage général.</p>
+<p>L'espace de travail d'un assistant, c'est <strong>son dossier de travail, ses droits et ses règles</strong>. Tout part des réglages généraux ; seul ce qui diffère est enregistré pour cet assistant.</p>
 <form method="post" action="/admin/connections/settings">${hidden(csrf)}<input type="hidden" name="client" value="${esc(id)}">
 <fieldset><legend>Assistant</legend>
 <label>Nom affiché <input type="text" name="label" maxlength="80" value="${esc(c.label ?? "")}" placeholder="${esc(connName(id))}"></label></fieldset>
@@ -601,11 +693,15 @@ ${errors.length ? `<div class="warn">${errors.map((e) => `<p class="err">${esc(e
 ${folderField({ name: "workspace", id: "cws", value: c.workspace ?? "", root: homeOf(), folders: folders(), placeholder: general ? `vide = réglage général (${general})` : "vide = tout le dossier personnel" })}
 <p class="muted">Tape le début du chemin pour voir les dossiers proposés, ou clique un dossier dans la liste pour l'ouvrir.</p></fieldset>
 <fieldset><legend>Droits</legend>
-<p>Profils d'outils (aucun coché = ceux du réglage général) :</p>
-${Object.keys(TOOLSET_PRESETS).map((k) => `<label class="check"><input type="checkbox" name="toolsets" value="${esc(k)}"${sets.includes(k) ? " checked" : ""}> ${esc(k)}</label>`).join("")}
-<label>Outils d'écriture ${tri("write", c.write, raw.write?.enabled === true)}</label>
-<label>Terminal ${tri("terminal", c.terminal, raw.terminal?.enabled === true)}</label>
-<label>Outils à ne jamais proposer à cet assistant (un nom par ligne)<textarea name="disabled_tools" rows="3">${esc((c.disabled_tools ?? []).join("\n"))}</textarea></label></fieldset>
+${rightsBlock({
+  catalog: cat(),
+  off: [...(c.branches_off ?? []), ...offByToolsets(cat(), c.toolsets)],
+  locked: [...(raw.branches_off ?? []), ...offByToolsets(cat(), raw.toolsets)],
+  write: { name: "write", on: c.write ?? raw.write?.enabled === true, note: `Réglage général : ${raw.write?.enabled === true ? "activé" : "désactivé"}` },
+  terminal: { name: "terminal", on: c.terminal ?? raw.terminal?.enabled === true, note: `Réglage général : ${raw.terminal?.enabled === true ? "activé" : "désactivé"}` },
+  disabledTools: c.disabled_tools,
+})}
+<label>Outils exclus un par un (un nom par ligne)<textarea name="disabled_tools" rows="2">${esc((c.disabled_tools ?? []).join("\n"))}</textarea></label></fieldset>
 <fieldset><legend>Règles</legend>
 <label>Découpage des longs résultats en pages ${tri("pagination", c.pagination, raw.pagination?.enabled !== false)}</label>
 <label>Délai maximal d'une commande (secondes) <input type="number" name="terminal_timeout" min="5" max="600" value="${c.terminal_timeout_seconds ?? ""}" placeholder="${raw.terminal?.timeout_seconds ?? 60}"></label>
@@ -636,7 +732,7 @@ ${Object.keys(TOOLSET_PRESETS).map((k) => `<label class="check"><input type="che
     if (!CONNECTION_ID_RE.test(id) || !knownClient(id)) { send(res, 404, layout("Connexion introuvable", `<div class="warn"><p>Connexion introuvable.</p></div>`, csrf)); return; }
     const raw = readRaw(o.settingsPath);
     if (typeof req.body?.browse === "string") { send(res, 200, connectionPage(csrf, id, raw, [], false, formView(req.body))); return; }
-    const errors = applyConnectionForm(raw, id, req.body ?? {}, o.home?.());
+    const errors = applyConnectionForm(raw, id, req.body ?? {}, o.home?.(), cat());
     if (errors.length) { send(res, 400, connectionPage(csrf, id, readRaw(o.settingsPath), errors)); return; }
     updateSettingsFile(o.settingsPath, (r) => { Object.keys(r).forEach((k) => delete r[k]); Object.assign(r, raw); });
     restart();

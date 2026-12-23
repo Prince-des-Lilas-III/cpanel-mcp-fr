@@ -95,6 +95,46 @@ a.icon-link:hover{border-color:var(--accent);color:var(--accent)}
 a.icon-link svg{width:18px;height:18px}
 a.icon-link .dot{position:absolute;top:-4px;right:-4px;width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid #fff}
 ul.rules{margin:.4rem 0 0;padding-left:1.2rem}ul.rules li{margin:.3rem 0;font-size:.92rem}
+.brand-row{display:flex;align-items:center;gap:.55rem;white-space:nowrap}
+.shell .brand-row span{font-size:1.08rem}
+.brand .logo{width:34px;height:34px;flex:none}
+.solo .bar .brand .logo{width:28px;height:28px}
+.brand .aff{font-weight:400;font-size:.72rem;line-height:1.35;color:#93a1b3;margin:.7rem 0 0;letter-spacing:0}
+/* switches (checkboxes, no script) */
+.switch{position:relative;display:inline-flex;align-items:center;gap:.55rem;cursor:pointer;font-weight:500;font-size:.9rem;margin:0}
+.switch input{position:absolute;opacity:0;width:1px;height:1px}
+.switch .knob{width:2.4rem;height:1.35rem;border-radius:1rem;background:#c9cfd8;position:relative;flex:none;transition:background .15s}
+.switch .knob::after{content:"";position:absolute;top:.15rem;left:.15rem;width:1.05rem;height:1.05rem;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}
+.switch input:checked+.knob{background:var(--accent)}
+.switch input:checked+.knob::after{left:1.2rem}
+.switch input:focus-visible+.knob{outline:2px solid var(--accent);outline-offset:2px}
+.switch input:disabled+.knob{opacity:.45;cursor:not-allowed}
+.switch.small .knob{width:2rem;height:1.1rem}.switch.small .knob::after{width:.8rem;height:.8rem}.switch.small input:checked+.knob::after{left:1.05rem}
+.rights .master{display:flex;flex-wrap:wrap;gap:1rem 2rem;padding:.9rem 1rem;border:1px solid var(--line);border-radius:4px;background:#fff;margin:.4rem 0 1rem}
+.rights .legend{display:flex;flex-wrap:wrap;gap:.4rem .9rem;font-size:.78rem;color:var(--muted);margin:0 0 .8rem}
+.rights h3{font-size:1rem;font-weight:500;margin:1.2rem 0 .5rem;color:var(--nav)}
+details.branch{border:1px solid var(--line);border-radius:4px;background:#fff;margin:0 0 .5rem}
+details.branch>summary{display:flex;align-items:center;gap:.7rem;padding:.55rem .8rem;cursor:pointer;list-style:none}
+details.branch>summary::-webkit-details-marker{display:none}
+details.branch>summary::before{content:"▸";color:var(--muted);font-size:.8rem;width:.8rem}
+details.branch[open]>summary::before{content:"▾"}
+details.branch .bname{font-weight:600;flex:1}
+details.branch .count{font-size:.78rem;color:var(--muted)}
+.bbody{padding:.2rem .9rem .8rem 2.3rem;border-top:1px solid #efece6}
+.sub{display:flex;align-items:flex-start;gap:.7rem;padding:.45rem 0;border-bottom:1px dashed #ece8e0}
+.sub:last-child{border-bottom:0}
+.sub .sname{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem;min-width:8.5rem;padding-top:.12rem}
+.chips{display:flex;flex-wrap:wrap;gap:.3rem;flex:1}
+.chip{display:inline-flex;align-items:center;gap:.3rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.76rem;padding:.12rem .45rem;border-radius:3px;background:#eef1f5;color:var(--nav);border:1px solid #dde3ea}
+.chip.w{background:#fff3ec;border-color:#f7d3bf}
+.chip .tag{font-family:inherit;font-size:.68rem;padding:0 .3rem;border-radius:2px;background:#fff;border:1px solid currentColor}
+.chip.off{opacity:.42;filter:grayscale(1)}
+.chip.w .tag{color:var(--accent-d)}
+/* greyed live while switches change (CSS :has, no script) */
+details.branch:has(>summary input:not(:checked)) .bbody,
+.sub:has(>.switch input:not(:checked)) .chips{opacity:.42;filter:grayscale(1)}
+.rights:has(.sw-write input:not(:checked)) .chip.w,
+.rights:has(.sw-terminal input:not(:checked)) .chip.t{opacity:.42;filter:grayscale(1)}
 @media (max-width:760px){.shell{grid-template-columns:1fr}.side{padding:1rem}.brand{padding-bottom:.8rem}
 .side nav{flex-direction:row;flex-wrap:wrap}.side nav a,.side nav button{width:auto;padding:.5rem .75rem}.side nav .sep{display:none}
 .content{padding:1.3rem 1rem 2rem}h1{font-size:1.6rem}}
@@ -111,13 +151,18 @@ export interface PageOptions {
   head?: string;
 }
 
-const FOOT = `<p class="foot">Page du connecteur MCP. N'y tape jamais le mot de passe de ton hébergement : seul le mot de passe du propriétaire du connecteur est demandé ici.</p>`;
+/** Not affiliated: said under the logo and at the bottom of every page. */
+export const NOT_AFFILIATED = "Projet indépendant et open source, non affilié à cPanel, L.L.C. ni à o2switch.";
+const FOOT = `<p class="foot">Page du connecteur MCP. N'y tape jamais le mot de passe de ton hébergement : seul le mot de passe du propriétaire du connecteur est demandé ici.<br>${NOT_AFFILIATED} cPanel est une marque de cPanel, L.L.C.</p>`;
+
+/** The project's own logo: two linked nodes (a connector), in the page colours. No third-party logo. */
+export const LOGO = `<svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="9" fill="#f0682a"/><path d="M13 20h14" stroke="#fff" stroke-width="3" stroke-linecap="round"/><circle cx="11" cy="20" r="5" fill="none" stroke="#fff" stroke-width="3"/><circle cx="29" cy="20" r="5" fill="#fff"/><path d="M29 11v-3M29 32v-3" stroke="#fff" stroke-width="2.5" stroke-linecap="round" opacity=".7"/></svg>`;
 
 /** A full page. With nav: side bar + content (management panel). Without: top bar + centred content. */
 export function page(o: PageOptions, body: string): string {
   const head = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><title>${esc(o.title)} — Connecteur MCP</title>${o.head ?? ""}<style>${CSS}</style></head><body>`;
-  const brand = `<div class="brand">Connecteur MCP${o.host ? `<small>${esc(o.host)}</small>` : ""}</div>`;
+  const brand = `<div class="brand"><div class="brand-row">${LOGO}<span>Connecteur MCP</span></div>${o.host ? `<small>${esc(o.host)}</small>` : ""}${o.nav ? `<p class="aff">${esc(NOT_AFFILIATED)}</p>` : ""}</div>`;
   if (o.nav) {
     return `${head}<div class="shell"><aside class="side">${brand}${o.nav}</aside><div class="content">${body}${FOOT}</div></div></body></html>`;
   }

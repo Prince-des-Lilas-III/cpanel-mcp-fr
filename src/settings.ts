@@ -52,6 +52,8 @@ export interface Settings {
   /** Settings and rights of each connection, by client id (OAuth client_id, or "key:<name>" for a fixed key).
    *  A missing value takes the general setting. */
   connections: Record<string, ConnectionSettings>;
+  /** Branches or sub-branches of tools turned off for every connection ("email", "email/accounts") */
+  branchesOff: string[];
 }
 
 export interface ConnectionSettings {
@@ -63,6 +65,8 @@ export interface ConnectionSettings {
   toolsets?: string[];
   /** Tools never offered to this connection */
   disabledTools?: string[];
+  /** Branches or sub-branches turned off for this connection (on top of the general ones) */
+  branchesOff?: string[];
   /** Write tools for this connection (each action still approved by the user) */
   write?: boolean;
   /** Terminal for this connection (each command still approved by the user) */
@@ -142,6 +146,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     outbox: { path: join(dirname(path), "outbox"), maxBytes: 50 * 1024 * 1024 },
     generatedSecrets: [],
     connections: {},
+    branchesOff: [],
     remote: {
       allowedRedirects: ["claude"],
       accessTokenSeconds: 3600,
@@ -212,6 +217,8 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     if (gs && typeof gs === "object") for (const v of Object.values(gs)) if (typeof (v as any)?.password === "string") s.generatedSecrets.push((v as any).password);
   }
   if (typeof raw?.workspace === "string" && raw.workspace.trim()) s.workspace = raw.workspace.trim();
+  const keys = (x: unknown) => (Array.isArray(x) ? x.filter((y): y is string => typeof y === "string" && /^[a-z0-9]+(\/[a-z0-9]+)?$/.test(y)) : undefined);
+  s.branchesOff = keys(raw?.branches_off) ?? [];
   if (raw?.connections && typeof raw.connections === "object" && !Array.isArray(raw.connections)) {
     for (const [id, v] of Object.entries(raw.connections as Record<string, any>)) {
       if (!/^[A-Za-z0-9_:.@-]{1,120}$/.test(id) || !v || typeof v !== "object") { s.warnings.push(`connections: entry "${id.slice(0, 40)}" ignored.`); continue; }
@@ -221,6 +228,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       if (typeof v.workspace === "string" && v.workspace.trim()) c.workspace = v.workspace.trim();
       if (strs(v.toolsets)?.length) c.toolsets = strs(v.toolsets);
       if (strs(v.disabled_tools)?.length) c.disabledTools = strs(v.disabled_tools);
+      if (keys(v.branches_off)?.length) c.branchesOff = keys(v.branches_off);
       if (typeof v.write === "boolean") c.write = v.write;
       if (typeof v.terminal === "boolean") c.terminal = v.terminal;
       if (typeof v.terminal_timeout_seconds === "number" && Number.isFinite(v.terminal_timeout_seconds)) c.terminalTimeoutSeconds = Math.min(600, Math.max(5, Math.round(v.terminal_timeout_seconds)));

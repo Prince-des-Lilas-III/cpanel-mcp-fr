@@ -15,6 +15,10 @@ import { loadConfig } from "./config.js";
 import { CpanelClient } from "./cpanel.js";
 import { buildServer, Detected, VERSION } from "./server.js";
 import { connectionCtx } from "./workspace.js";
+import type { CatalogEntry } from "./rights.js";
+import { TOOLS } from "./tools.js";
+import { WRITE_TOOLS } from "./writes.js";
+import { TERMINAL_TOOLS } from "./terminal.js";
 import { detect } from "./detection.js";
 import { loadSettings, ANTHROPIC_IP_RANGE, Settings, REDIRECT_PRESETS, SPECIAL_REDIRECTS } from "./settings.js";
 import { MailService } from "./mail.js";
@@ -59,6 +63,18 @@ export async function runRemote() {
     return (await buildServer(connectionCtx(ctx, clientId, { terminalAllowed: sameAccount }), detected)).server;
   };
 
+  // Every tool with its availability on this account, for the rights switches of the panel.
+  const catalog = (): CatalogEntry[] => {
+    if (!detected) return [];
+    const status = new Map(detected.detection.tools.map((t) => [t.name, t]));
+    const usable = (n: string) => ["available", "disabled_by_config", "unknown"].includes(status.get(n)?.status ?? "available");
+    const out: CatalogEntry[] = TOOLS.map((t) => ({ name: t.name, kind: "read" as const, available: usable(t.name), reason: usable(t.name) ? undefined : status.get(t.name)?.reason }));
+    for (const n of ["capabilities_get", "workspace_info_get", "output_page_get"]) out.push({ name: n, kind: "read", available: true });
+    for (const w of WRITE_TOOLS) out.push({ name: w.name, kind: "write", available: usable(w.requires), reason: usable(w.requires) ? undefined : status.get(w.requires)?.reason });
+    for (const n of ["diagnostics_impact_get", "outbox_files_list", "history_changes_list"]) out.push({ name: n, kind: "write", available: true });
+    for (const n of TERMINAL_TOOLS) out.push({ name: n, kind: "terminal", available: sameAccount, reason: sameAccount ? undefined : "other system account" });
+    return out;
+  };
   const state = new RemoteState(settings.remote.statePath);
   ctx.clientName = (id) => state.clientName(id);
   const conns = Object.values(settings.connections);
@@ -84,7 +100,7 @@ export async function runRemote() {
     makeServer,
     terminal: ctx.terminal,
     approvals: ctx.approvals,
-    admin: settings.adminPanel ? { settingsPath: settings.path, appRoot: connectorAppRoot(), version: VERSION, home: () => (ctx.home ?? `/home/${cfg.username}`).replace(/\/+$/, ""), deny: cfg.fileDenyPatterns } : undefined,
+    admin: settings.adminPanel ? { settingsPath: settings.path, appRoot: connectorAppRoot(), version: VERSION, home: () => (ctx.home ?? `/home/${cfg.username}`).replace(/\/+$/, ""), deny: cfg.fileDenyPatterns, catalog } : undefined,
   });
   if (settings.adminPanel) say(`management panel: ${settings.remote.publicUrl}/admin (owner password)`);
   detected = await detect(ctx);

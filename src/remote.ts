@@ -662,7 +662,7 @@ export interface RemoteAppOptions {
   /** Approval requests (terminal and write tools); defaults to the terminal's */
   approvals?: TerminalService;
   /** Management panel at /admin (settings admin_panel) */
-  admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void; home?: () => string; deny?: string[] };
+  admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void; home?: () => string; deny?: string[]; catalog?: () => import("./rights.js").CatalogEntry[] };
 }
 
 export function createRemoteApp({ rs, state, makeServer, terminal, approvals = terminal, admin }: RemoteAppOptions) {

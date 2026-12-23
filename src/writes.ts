@@ -249,7 +249,10 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
             outside_workspace: outside,
             would_be: outside.length ? `refused (outside your workspace ${workspaceOf(ctx)})` : conflicts.length && ctx.settings?.connectorProtection.ask === false
               ? "refused (touches the connector, connector_protection.ask = false)"
-              : ctx.remoteMode ? "approved by the user on a page of the connector" : "approved by the user in a confirmation window",
+              : t.simple && !conflicts.length && !preview.alwaysAsk && ctx.settings?.write?.approval === "connector_only"
+                ? "done at once, without asking (simple action; setting: ask only for the connector)"
+                : ctx.remoteMode ? "approved by the user on a page of the connector" : "approved by the user in a confirmation window",
+            ...(preview.alwaysAsk ? { always_asked: preview.alwaysAsk } : {}),
             last_done: last ? { time: last.time, summary: last.summary, undo: last.undo } : null,
           }, null, 2));
         } catch (e) {

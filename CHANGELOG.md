@@ -12,6 +12,23 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Added
 - The GitHub wiki is a copy of `README.md` and `docs/`, updated at each change on `main` (`.github/workflows/wiki.yml`). Edit `docs/`, not the wiki.
 
+## 0.37.1 — 2026-12-23
+
+Fix found during the real-server check of 0.37.0.
+
+### Fixed
+- `diagnostics_impact_get`: `would_be` always said the user approves the action, even for a simple action that runs without asking when the user chose so (`write.approval = "connector_only"`). It now says "done at once, without asking" in that case. New field `always_asked`: the reason why an action is asked even with that setting. The actions themselves already followed the setting.
+
+### Checked on the real server (0.37.0)
+- `email_filters_set`: a filter that is off, changed without `enabled`, stays off, and the undo gives `enabled = false`; deleted afterwards.
+- Group 4 through `diagnostics_impact_get` only (real reads and checks, nothing changed): redirects made in cPanel read back with their undo (301, with and without www), endless loop refused, connector's domain and folder recognised, new subdomain under a subdomain, private folder and existing name refused, alias under a domain of the account refused.
+
+### Not checked on the real server yet
+- Really creating, replacing and deleting a redirect; creating a subdomain or an alias.
+
+### Tests
+- `test/domains-writes.test.mjs`: 1 new test (would run at once, always asked with its reason, asked without the setting). 152 tests.
+
 ## 0.37.0 — 2026-12-23
 
 Level 1, group 4 of the planning document: redirects, subdomains and aliases. Also a fix found while testing the email filters of 0.36.0 on a real server.

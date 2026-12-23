@@ -1,6 +1,6 @@
 {
   "name": "cpanel-mcp-fr",
-  "version": "0.37.0",
+  "version": "0.37.1",
   "description": "Safety-first MCP server for cPanel (UAPI), read-only by default with opt-in, approved writes. Only exposes the tools your host enables.",
   "mcpName": "io.github.Prince-des-Lilas-III/cpanel-mcp-fr",
   "type": "module",

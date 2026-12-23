@@ -202,3 +202,15 @@ test("aliases: UAPI, else API 2; its refusal hidden in the data is reported", as
   assert.match((await no.call("domains_aliases_create", { domain: "alias.org" })).text, /nameservers do not point here/);
   assert.equal(no.fake.parked.length, 0);
 });
+
+test("diagnostics_impact_get says when an action would run at once, and why another is always asked", async () => {
+  const c = await connect(FREE);
+  const see = async (args) => (await c.call("diagnostics_impact_get", { tool: "domains_redirects_set", args })).json;
+  const simple = await see({ domain: "example.com", path: "/p", to: "https://shop.net/" });
+  assert.match(simple.would_be, /without asking/); assert.equal(simple.always_asked, undefined);
+  const out = await see({ domain: "example.com", path: "/p", to: "https://elsewhere.org/" });
+  assert.match(out.would_be, /approved by the user/); assert.match(out.always_asked, /extérieur au compte/);
+  const strict = await connect();
+  assert.match((await strict.call("diagnostics_impact_get", { tool: "domains_redirects_set", args: { domain: "example.com", path: "/p", to: "https://shop.net/" } })).json.would_be, /approved by the user/);
+  assert.equal(c.fake.calls.filter((x) => !x.key.startsWith("api2 ")).length, 0, "no write call");
+});

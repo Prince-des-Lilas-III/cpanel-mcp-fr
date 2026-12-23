@@ -3,6 +3,17 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.30.0 — 2026-12-23
+
+### Added
+- Logo of the project ("MCP", by the project's author) in the pages and as the browser tab icon; files in `assets/logo/` (logo, white logo, 512 px icon, 1280×640 banners for the repository's social preview). Under the logo and at the bottom of every page: independent open-source project, not affiliated with cPanel, L.L.C. or o2switch.
+- Rights by branch: in the panel (Settings, and each assistant's workspace), a switch for the write right and for the terminal, then a switch per branch and per sub-branch of tools, grouped by category; tools that cannot be offered are greyed with the reason (write right off, branch off, mailbox not configured, add-on API missing, feature absent from the account), live while switching (CSS only, no script). Settings `branches_off` (general, locked for every assistant) and `connections.<id>.branches_off`; the old `toolsets` profile is turned into switches when saved. The connector applies them to every tool (read, write, history, outbox, terminal); `workspace_info_get` lists the branches turned off.
+- Working folder field: fixed root `/home/<user>/`, folder suggestions while typing, clickable list of sub-folders under the field (nothing saved until "Enregistrer"); hidden folders, dependencies, mail and blocked folders are not offered.
+
+### Changed
+- The workspace of an assistant = its working folder, its rights and its rules: one page per assistant (Assistant, Dossier de travail, Droits, Règles with the rules always applied), opened from an icon in Connexions (orange dot = own settings). `workspace_info_get` answers `workspace.folder`, `workspace.rights`, `workspace.rules`.
+- Panel session: ends after 30 minutes without use (pushed back at each page) instead of 30 minutes after signing in; back to the same page after signing in; cookie `SameSite=Lax` so the panel also opens from a link (forms keep their anti-forgery token); an old duplicate cookie no longer locks the owner out.
+
 ## 0.29.0 — 2026-12-23
 
 ### Added

@@ -150,7 +150,7 @@ function send(res: Response, status: number, html: string, extraHeaders: Record<
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       ...extraHeaders,
     })
     .send(html);

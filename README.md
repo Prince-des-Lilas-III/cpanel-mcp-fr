@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo/mcp-banner-1280x640.svg" alt="MCP" width="560"></p>
+
 # cpanel-mcp-fr
 
 <!-- mcp-name: io.github.Prince-des-Lilas-III/cpanel-mcp-fr -->
@@ -859,13 +861,13 @@ Common base for the next tools (0.28.0):
 - **Safe write of the settings file**: result checked, previous version kept as `config.json.bak`, new one written to a temporary file then renamed: a crash never leaves half a file, and a broken file is never overwritten.
 - **Outbox**: the only folder files may be taken from to be sent to the account (import, attachment, SSL key). Default: `outbox` next to the settings file; change it with `"outbox": { "path": "…", "max_mb": 50 }`. Tools take a **name inside it**, never a free path: absolute path, `..`, link leading out, folder or file too large are refused, and the content never goes through the AI. In remote mode the folder is on the server: put files there with the file manager or FTP. `outbox_files_list` shows what is waiting.
 
-### Settings, rights and workspace of each connection
+### Workspace of each assistant: working folder, rights and rules
 
 Each assistant connected to the connector (and each fixed key) can have **its own settings**, in the panel (Connections › Settings) or in the settings file under `"connections": { "<client id>": { … } }`. A missing value takes the general setting.
 
 - **Settings**: name shown, pagination, longest time of a terminal command.
-- **Rights**: tool profiles (chosen among those the connector offers), tools never offered, write tools yes/no, terminal yes/no. Every action and every command still needs your approval. "Commands without risk" approved once now count for that connection only.
-- **Workspace**: the folder where the assistant may **see and change** files (general setting `"workspace"`, or one per connection). Relative paths start there; every cPanel call naming a file or folder (file tools, folder privacy and indexes, backups) is refused outside it, whatever the tool; write actions outside it are refused before asking; the terminal runs there and asks **every time** for a command that may leave it (`..`, `~`, absolute path, `cd`, variables), never covered by a duration. A wrong value never widens access: nothing is reachable until it is fixed. Account-wide tools (domains, DNS, mail…) follow the rights, not the workspace. The terminal guard is not a sandbox: a script run from the workspace can still go elsewhere, hence the approval of each command.
+- **Rights**: a switch for the write right and one for the terminal, then a switch per branch of tools and per sub-branch (`email`, `email/accounts`…), grouped by category. Tools that cannot be offered are greyed with the reason: write right off, branch off, mailbox not configured (IMAP, calendars, contacts), add-on API missing on the server, feature absent from the account. Branches turned off in the general settings (`"branches_off"`) are locked for every assistant; an assistant's own ones go in `connections.<id>.branches_off`. Only what differs from the general settings is saved for an assistant. Tools never offered can still be listed one by one. Every action and every command still needs your approval. "Commands without risk" approved once now count for that connection only.
+- **Working folder** (part of the workspace, with the rights and rules): the folder where the assistant may **see and change** files, chosen under the fixed root `/home/<user>/` with folder suggestions (general setting `"workspace"`, or one per connection). Relative paths start there; every cPanel call naming a file or folder (file tools, folder privacy and indexes, backups) is refused outside it, whatever the tool; write actions outside it are refused before asking; the terminal runs there and asks **every time** for a command that may leave it (`..`, `~`, absolute path, `cd`, variables), never covered by a duration. A wrong value never widens access: nothing is reachable until it is fixed. Account-wide tools (domains, DNS, mail…) follow the rights, not the workspace. The terminal guard is not a sandbox: a script run from the workspace can still go elsewhere, hence the approval of each command.
 - **`workspace_info_get`**: the assistant reads the **absolute path** of its workspace, its path from the home folder and its rights.
 
 ```json
@@ -1004,4 +1006,4 @@ Other ideas: create subdomains, databases, MySQL users and certificates; host pr
 
 ## License
 
-MIT — unofficial project, in no way affiliated with or endorsed by cPanel, L.L.C. or o2switch. cPanel® is a registered trademark of cPanel, L.L.C. The o2switch name belongs to its owner. These names are used only to indicate compatibility.
+MIT — unofficial project, in no way affiliated with or endorsed by cPanel, L.L.C. or o2switch. cPanel® is a registered trademark of cPanel, L.L.C. The o2switch name belongs to its owner. These names are used only to indicate compatibility. The "MCP" logo in `assets/logo/` belongs to the project's author.

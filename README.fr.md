@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo/mcp-banner-1280x640.svg" alt="MCP" width="560"></p>
+
 # cpanel-mcp-fr
 
 > [!IMPORTANT]
@@ -863,13 +865,13 @@ La page d'autorisation des assistants, les pages de confirmation (terminal, écr
 
 Les pages reprennent une charte sobre (barre latérale bleu nuit, fond crème, boutons orange), sans logo ni nom de produit, et rappellent en bas de page de ne jamais y taper le mot de passe de l'hébergement.
 
-### Réglages, droits et espace de travail de chaque connexion
+### Espace de travail de chaque assistant : dossier de travail, droits et règles
 
 Chaque assistant connecté (et chaque clé fixe) peut avoir **ses propres réglages**, dans le panneau (Connexions › Réglages) ou dans le fichier de paramétrage sous `"connections": { "<id du client>": { … } }`. Une valeur absente reprend le réglage général.
 
 - **Paramètres** : nom affiché, découpage en pages, durée maximale d'une commande du terminal.
-- **Droits** : profils d'outils (choisis parmi ceux que propose le connecteur), outils jamais proposés, outils d'écriture oui/non, terminal oui/non. Chaque action et chaque commande restent soumises à ton accord. Les « commandes sans risque » approuvées une fois ne valent plus que pour cette connexion.
-- **Espace de travail** : le dossier où l'assistant peut **voir et modifier** des fichiers (réglage général `"workspace"`, ou un par connexion). Les chemins relatifs partent de là ; tout appel cPanel qui vise un fichier ou un dossier (outils de fichiers, protection et index des dossiers, sauvegardes) est refusé en dehors, quel que soit l'outil ; une action d'écriture en dehors est refusée avant même la demande ; le terminal y travaille et redemande **à chaque fois** une commande qui peut en sortir (`..`, `~`, chemin absolu, `cd`, variables), jamais couverte par une durée. Une valeur erronée n'élargit jamais l'accès : rien n'est accessible tant qu'elle n'est pas corrigée. Les outils qui concernent tout le compte (domaines, DNS, e-mails…) suivent les droits, pas l'espace de travail. Le garde-fou du terminal n'est pas un bac à sable : un script lancé depuis l'espace de travail peut aller ailleurs, d'où l'accord demandé pour chaque commande.
+- **Droits** : un commutateur pour le droit d'écriture et un pour le terminal, puis un commutateur par branche d'outils et par sous-branche (`email`, `email/accounts`…), regroupés par catégorie. Les outils qui ne peuvent pas être proposés sont grisés avec la raison : droit d'écriture coupé, branche coupée, boîte mail non configurée (IMAP, agendas, contacts), API annexe absente du serveur, fonction absente du compte. Les branches coupées dans les réglages généraux (`"branches_off"`) sont verrouillées pour toutes les IA ; celles d'une IA vont dans `connections.<id>.branches_off`. Seul ce qui diffère des réglages généraux est enregistré pour une IA. Des outils peuvent encore être exclus un par un. Chaque action et chaque commande restent soumises à ton accord. Les « commandes sans risque » approuvées une fois ne valent plus que pour cette connexion.
+- **Dossier de travail** (partie de l'espace de travail, avec les droits et les règles) : le dossier où l'assistant peut **voir et modifier** des fichiers, choisi sous la racine fixe `/home/<utilisateur>/` avec des dossiers proposés (réglage général `"workspace"`, ou un par connexion). Les chemins relatifs partent de là ; tout appel cPanel qui vise un fichier ou un dossier (outils de fichiers, protection et index des dossiers, sauvegardes) est refusé en dehors, quel que soit l'outil ; une action d'écriture en dehors est refusée avant même la demande ; le terminal y travaille et redemande **à chaque fois** une commande qui peut en sortir (`..`, `~`, chemin absolu, `cd`, variables), jamais couverte par une durée. Une valeur erronée n'élargit jamais l'accès : rien n'est accessible tant qu'elle n'est pas corrigée. Les outils qui concernent tout le compte (domaines, DNS, e-mails…) suivent les droits, pas l'espace de travail. Le garde-fou du terminal n'est pas un bac à sable : un script lancé depuis l'espace de travail peut aller ailleurs, d'où l'accord demandé pour chaque commande.
 - **`workspace_info_get`** : l'assistant lit le **chemin absolu** de son espace de travail, son chemin depuis le dossier personnel et ses droits.
 
 ```json
@@ -1002,4 +1004,4 @@ Autres pistes : créer des sous-domaines, bases, utilisateurs MySQL et certifica
 
 ## Licence
 
-MIT — projet non officiel, aucunement affilié à cPanel, L.L.C. ni à o2switch, et non approuvé par ces sociétés. cPanel® est une marque déposée de cPanel, L.L.C. Le nom o2switch appartient à son propriétaire. Ces noms ne sont cités que pour indiquer la compatibilité.
+MIT — projet non officiel, aucunement affilié à cPanel, L.L.C. ni à o2switch, et non approuvé par ces sociétés. cPanel® est une marque déposée de cPanel, L.L.C. Le nom o2switch appartient à son propriétaire. Ces noms ne sont cités que pour indiquer la compatibilité. Le logo « MCP » du dossier `assets/logo/` appartient à l'auteur du projet.

@@ -151,3 +151,153 @@ test("an action touching the connector says so in the confirmation; refused when
     else { assert.equal(r.isError, true); assert.match(r.content[0].text, /ask = false/); assert.equal(asked.length, 0); assert.equal(ran, 0); }
   }
 });
+
+// ---------------------------------------------------------------- 0.28.0: end of the v2 base
+
+test("generated password: strong, never returned, saved in the settings file (600, other settings kept, .bak)", async () => {
+  const { generatePassword, storeGeneratedSecret, scrub } = await import("../dist/secrets.js");
+  const { secretsOf, mask } = await import("../dist/terminal.js");
+  const seen = new Set();
+  for (let i = 0; i < 200; i++) {
+    const p = generatePassword();
+    assert.equal(p.length, 24);
+    assert.match(p, /[a-z]/); assert.match(p, /[A-Z]/); assert.match(p, /[0-9]/); assert.match(p, /[-_.!@#%+=:,]/);
+    assert.doesNotMatch(p, /[\s'"`$\\]/);
+    seen.add(p);
+  }
+  assert.equal(seen.size, 200);
+  assert.throws(() => generatePassword(8));
+
+  const dir = mkdtempSync(join(tmpdir(), "cpmcp-secret-"));
+  const path = join(dir, "config.json");
+  writeFileSync(path, JSON.stringify({ write: { enabled: true }, cpanel: { host: "h.example.net" } }), { mode: 0o600 });
+  const pw = generatePassword();
+  const saved = storeGeneratedSecret(path, "email:info@example.com", pw);
+  assert.ok(!JSON.stringify(saved).includes(pw), "the value is never returned");
+  assert.equal(saved.key, "generated_secrets.email:info@example.com");
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(statSync(path + ".bak").mode & 0o777, 0o600);
+  const raw = JSON.parse(readFileSync(path, "utf8"));
+  assert.equal(raw.cpanel.host, "h.example.net");
+  assert.equal(raw.write.enabled, true);
+  assert.equal(raw.generated_secrets["email:info@example.com"].password, pw);
+  assert.equal(scrub(`error: ${pw} rejected`), "error: [masked] rejected");
+  // the terminal hides it too, also in a later process (read from the settings file)
+  const settings = loadSettings({ CPANEL_MCP_CONFIG: path });
+  assert.ok(settings.generatedSecrets.includes(pw));
+  assert.ok(!mask(`cat config.json → ${pw}`, secretsOf({ cfg: {}, settings })).includes(pw));
+  assert.throws(() => storeGeneratedSecret(path, "../bad name", pw));
+});
+
+test("safe write of the settings file: broken file left untouched, no temporary file left", async () => {
+  const { updateSettingsFile } = await import("../dist/settings.js");
+  const { readdirSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "cpmcp-safe-"));
+  const path = join(dir, "config.json");
+  writeFileSync(path, "{ broken", { mode: 0o600 });
+  assert.throws(() => updateSettingsFile(path, (r) => { r.x = 1; }));
+  assert.equal(readFileSync(path, "utf8"), "{ broken");
+  writeFileSync(path, JSON.stringify({ a: 1 }), { mode: 0o644 });
+  assert.throws(() => updateSettingsFile(path, (r) => { r.loop = r; r.loop2 = r.loop; }));
+  assert.equal(JSON.parse(readFileSync(path, "utf8")).a, 1);
+  updateSettingsFile(path, (r) => { r.b = 2; });
+  assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { a: 1, b: 2 });
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.deepEqual(readdirSync(dir).sort(), ["config.json", "config.json.bak"]);
+});
+
+test("outbox: only a file inside it is accepted, content never returned", async () => {
+  const { outboxFile, listOutbox } = await import("../dist/outbox.js");
+  const { symlinkSync } = await import("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "cpmcp-outbox-"));
+  const ob = join(dir, "outbox");
+  mkdirSync(join(ob, "sub"), { recursive: true });
+  writeFileSync(join(ob, "site.zip"), "ZIPDATA");
+  writeFileSync(join(ob, "sub", "key.pem"), "PRIVATE");
+  writeFileSync(join(dir, "secret.txt"), "OUTSIDE");
+  writeFileSync(join(ob, "big.bin"), Buffer.alloc(2 * 1024 * 1024));
+  symlinkSync(join(dir, "secret.txt"), join(ob, "link-out"));
+  symlinkSync(join(ob, "site.zip"), join(ob, "link-in"));
+  const ctx = { settings: { outbox: { path: ob, maxBytes: 1024 * 1024 } } };
+
+  const f = await outboxFile(ctx, "sub/key.pem");
+  assert.equal(f.name, "sub/key.pem");
+  assert.equal(f.size, 7);
+  assert.match(f.sha256, /^[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(f).includes("PRIVATE"));
+  assert.equal((await outboxFile(ctx, "link-in")).name, "site.zip");
+  for (const [name, re] of [
+    [join(dir, "secret.txt"), /absolute/],
+    ["../secret.txt", /"\.\."/],
+    ["sub/../../secret.txt", /"\.\."/],
+    ["link-out", /leads out/],
+    ["sub", /not a file/],
+    ["big.bin", /too large/],
+    ["missing.txt", /No file/],
+    ["", /Give the name/],
+  ]) await assert.rejects(outboxFile(ctx, name), re, name);
+
+  const l = listOutbox(ctx);
+  assert.deepEqual(l.files.map((x) => x.name), ["big.bin", "link-in", "site.zip", "sub/key.pem"]);
+  assert.ok(!JSON.stringify(l).includes("ZIPDATA"));
+  assert.equal(listOutbox({ settings: { outbox: { path: join(dir, "none") } } }).exists, false);
+});
+
+test("diagnostics_impact_get: before / after and undo without changing anything; last time it was done", async () => {
+  const c = await connect({ answer: { action: "accept", content: { allow: true } } });
+  assert.ok((await c.names()).includes("diagnostics_impact_get"));
+  assert.ok((await c.names()).includes("outbox_files_list"));
+  const r = await c.call("diagnostics_impact_get", { tool: "cron_email_set", args: { email: "new@example.com" } });
+  assert.equal(r.error, false, r.text);
+  assert.equal(r.json.changes_nothing, true);
+  assert.deepEqual(r.json.before_after, ["Avant : old@example.com", "Après : new@example.com"]);
+  assert.match(r.json.undo, /old@example\.com/);
+  assert.match(r.json.would_be, /confirmation window/);
+  assert.equal(r.json.last_done, null);
+  assert.ok(!c.fake.calls.includes("Cron::set_email"));
+  assert.equal(c.fake.email(), "old@example.com");
+  assert.equal(c.asked.length, 0);
+  assert.equal((await c.call("diagnostics_impact_get", { tool: "cron_email_set", args: { email: "bad" } })).error, true);
+  assert.equal((await c.call("diagnostics_impact_get", { tool: "cron_email_set", args: { email: "a@example.com", extra: 1 } })).error, true);
+  await c.call("cron_email_set", { email: "new@example.com" });
+  const after = await c.call("diagnostics_impact_get", { tool: "cron_email_set", args: { email: "" } });
+  assert.match(after.json.last_done.undo, /old@example\.com/);
+  const rem = await connect({ remote: true });
+  assert.match((await rem.call("diagnostics_impact_get", { tool: "cron_email_set", args: { email: "" } })).json.would_be, /page of the connector/);
+  const off = await connect({ write: false });
+  assert.ok(!(await off.names()).includes("diagnostics_impact_get"));
+});
+
+test("a generated password never reaches the AI or the history, even in an error", async () => {
+  const { generatePassword, storeGeneratedSecret } = await import("../dist/secrets.js");
+  const dir = mkdtempSync(join(tmpdir(), "cpmcp-gen-"));
+  const path = join(dir, "config.json");
+  writeFileSync(path, JSON.stringify({ write: { enabled: true } }), { mode: 0o600 });
+  const cfg = loadConfig({ CPANEL_HOST: "h.example.net", CPANEL_USERNAME: "demo", CPANEL_API_TOKEN: "T" });
+  const ctx = { client: new CpanelClient(cfg, async () => new Response("{}")), cfg, settings: loadSettings({ CPANEL_MCP_CONFIG: path }), home: dir };
+  const server = new McpServer({ name: "t", version: "1" });
+  let pw = "";
+  const fail = { on: false };
+  registerWriteTools(server, ctx, [{ name: "email_fake_create", title: "Fake", description: "test", input: { address: z.string() }, requires: "x",
+    preview: async (_c, a) => ({ summary: `create ${a.address}` }),
+    run: async (_c, a) => {
+      pw = generatePassword();
+      const saved = storeGeneratedSecret(path, `email:${a.address}`, pw);
+      if (fail.on) throw new Error(`server said: bad password ${pw}`);
+      return { careless_echo: pw, ...saved };
+    } }], new ChangeHistory(join(dir, "history.log")));
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "1" }, { capabilities: { elicitation: {} } });
+  client.setRequestHandler(ElicitRequestSchema, async () => ({ action: "accept", content: { allow: true } }));
+  await Promise.all([server.connect(a), client.connect(b)]);
+  const ok = await client.callTool({ name: "email_fake_create", arguments: { address: "a@example.com" } });
+  assert.ok(pw && !ok.content[0].text.includes(pw));
+  assert.match(ok.content[0].text, /generated_secrets\.email:a@example\.com/);
+  fail.on = true;
+  const ko = await client.callTool({ name: "email_fake_create", arguments: { address: "b@example.com" } });
+  assert.equal(ko.isError, true);
+  assert.ok(!ko.content[0].text.includes(pw));
+  assert.match(ko.content[0].text, /\[masked\]/);
+  assert.ok(!readFileSync(join(dir, "history.log"), "utf8").includes(pw));
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+});

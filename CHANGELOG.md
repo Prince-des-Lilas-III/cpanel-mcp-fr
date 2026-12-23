@@ -3,6 +3,20 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.28.0 — 2026-12-23
+
+End of the v2 base (planning document), before the first group of write tools.
+
+### Added
+- `diagnostics_impact_get` (tool*, args): what a write action would change (before / after), whether it touches the connector, how it would be approved, how to undo it and the last time it was done, without changing anything. Offered with the write tools.
+- Local password generator (`src/secrets.ts`): crypto random, 24 characters, upper and lower case, digits and shell-safe symbols, no look-alike characters. Passwords are saved in the settings file under `generated_secrets` and never returned.
+- Secret filter: every answer of the write tools, every error and every history line replaces generated passwords with `[masked]`; the terminal hides them too, also in a later process.
+- Outbox (`src/outbox.ts`, `"outbox": { "path", "max_mb" }`): the only folder files may be sent from. A tool gets a name inside it; absolute paths, `..`, links leading out, folders and too large files are refused; content never returned. `outbox_files_list` shows names, sizes and dates.
+
+### Changed
+- Safe write of the settings file (panel, permissions, generated passwords): result checked, previous version kept as `.bak` (mode 600), temporary file flushed then renamed; a broken file is left untouched.
+- README: `mail.outbox_dir` replaced by `outbox.path`.
+
 ## 0.27.6 — 2026-12-23
 
 ### Changed

@@ -396,12 +396,13 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── diagnostics_site_get ......... domain : Pourquoi un site ne marche pas : croise réponse HTTP, certificat, DNS, dossier et page d'accueil, version PHP, erreurs récentes. Seuls les domaines du compte sont contactés. Résultats séparés : observed (faits constatés, avec preuve), probable_causes (appuyées par une preuve), hypotheses_to_verify (plausibles, non démontrées), not_checked (ce qui n'a pas pu être vu, et pourquoi).
 │   ├── diagnostics_performance_get ... domain, samples : Pourquoi un site est lent : mesures répétées, compression et cache, ressources du compte, erreurs de mémoire ou de temps (corrélation, pas causalité). Résultats séparés : observed (faits constatés, avec preuve), probable_causes (appuyées par une preuve), hypotheses_to_verify (plausibles, non démontrées), not_checked (ce qui n'a pas pu être vu, et pourquoi).
 │   ├── diagnostics_dependencies_get ... Carte du compte : sites, dossiers partagés ou non, versions PHP, applications Node.js, dépôts Git, bases de données ; le lien site → base est seulement deviné par le nom et marqué incertain (fichiers de configuration non lus)
-│   └── diagnostics_impact_get ....... [v2] tool, arguments : Avant une action v2 : ressources touchées, état avant et après prévu, risques, prérequis, retour arrière possible ou non ; estimation, pas une garantie
+│   └── diagnostics_impact_get ....... [v2] tool*, args : Ce que ferait une action d'écriture (avant / après), si elle touche le connecteur, comment elle serait approuvée, comment l'annuler, dernière fois qu'elle a été faite ; ne modifie rien. Fait (0.28.0)
 ├── monitoring                    (à la demande (pas de processus permanent) ; une tâche planifiée de l'assistant peut l'appeler régulièrement)
 │   ├── monitoring_status_get ........ État de santé résumé (ok, avertissement, problème), nombre de problèmes constatés par gravité, les 5 plus importants, points à vérifier, heure de la mesure
 │   ├── monitoring_disk_get .......... warn_percent : Espace disque par rapport à un seuil, et ce qui prend le plus de place
 │   └── monitoring_errors_get ........ domains, max_lines : Erreurs récentes par site : nombre par type (PHP fatal, avertissements, fichiers manquants, accès refusé, ModSecurity, limites…), messages les plus fréquents, évolution sur 24 h
 ├── history                       (rempli par les actions v2, sans aucun secret)
+│   ├── outbox_files_list ............ [v2] limit : Noms, tailles et dates des fichiers en attente dans le dossier d'envoi (seul dossier d'où un fichier peut partir) ; jamais leur contenu. Fait (0.28.0)
 │   └── history_changes_list ......... [v2] since, tool : Actions réalisées : date, outil, cible, résultat, qui a confirmé ; mots de passe et jetons jamais enregistrés
 ├── output
 │   └── output_page_get .............. cursor : Page suivante d'un résultat trop long (60 000 caractères par page) ; pages gardées 10 minutes en mémoire, pour le client qui a demandé, jamais sur disque
@@ -845,6 +846,13 @@ Une action qui touche le connecteur lui-même le signale dans la même confirmat
 
 Premier outil : `cron_email_set`. Les autres arrivent par petits groupes, dans l'ordre du document de planification.
 
+Socle commun des prochains outils (0.28.0) :
+
+- **`diagnostics_impact_get`** : montre ce que ferait une action d'écriture (avant / après, connecteur touché ou non, mode d'approbation, comment l'annuler, dernière fois qu'elle a été faite) **sans rien modifier**. À utiliser avant de demander une action.
+- **Mots de passe générés** (boîtes mail, FTP, MySQL… dans les prochaines versions) : créés sur la machine qui fait tourner le connecteur, enregistrés dans le fichier de paramétrage sous `generated_secrets` (droits 600), jamais renvoyés à l'IA. Chaque réponse, erreur et ligne d'historique passe par un filtre qui les remplace par `[masked]` ; le terminal les masque aussi.
+- **Écriture sûre du fichier de paramétrage** : résultat vérifié, version précédente gardée dans `config.json.bak`, nouvelle version écrite dans un fichier temporaire puis renommée : une coupure ne laisse jamais un fichier à moitié écrit, et un fichier abîmé n'est jamais écrasé.
+- **Dossier d'envoi (outbox)** : seul dossier d'où un fichier peut partir vers le compte (import, pièce jointe, clé SSL). Par défaut : `outbox` à côté du fichier de paramétrage ; à changer avec `"outbox": { "path": "…", "max_mb": 50 }`. Les outils reçoivent **un nom dans ce dossier**, jamais un chemin libre : chemin absolu, `..`, lien qui sort du dossier, dossier ou fichier trop gros sont refusés, et le contenu ne passe jamais par l'IA. En mode distant, le dossier est sur le serveur : on y dépose les fichiers avec le gestionnaire de fichiers ou en FTP. `outbox_files_list` montre ce qui attend.
+
 ### Identifiants des pages du connecteur
 
 La page d'autorisation des assistants, les pages de confirmation (terminal, écritures) et le panneau de gestion demandent tous deux champs : **Utilisateur** et **Mot de passe**. L'utilisateur est par défaut l'adresse du connecteur (par exemple `mcp.example.com`) ; il se change dans le panneau (Réglages › Accès) ou avec `"remote": { "owner_username": "…" }`. Le mot de passe est celui du propriétaire, choisi avec `remote-setup` — jamais celui de l'hébergement. Un mauvais utilisateur compte comme un mauvais mot de passe pour le blocage après plusieurs essais. Les deux champs sont reconnus par les gestionnaires de mots de passe.
@@ -962,7 +970,7 @@ npm test      # compile puis teste contre un faux cPanel et un faux serveur IMAP
 
 Les outils marqués `[v2]` dans l'arbre ci-dessus ne seront proposés que si vous les activez (par exemple `CPANEL_MODE=write`). Les suppressions et les envois demanderont une confirmation explicite, et les mots de passe générés resteront sur votre machine.
 
-Pour l'envoi d'e-mails, tout passe par un brouillon : il est créé, modifié élément par élément (expéditeur, destinataires, objet, texte, signature, pièces jointes), relu avec `email_drafts_get`, puis envoyé avec `email_drafts_send` et `confirm`. Le brouillon reste visible dans le webmail. Les pièces jointes ajoutées depuis l'ordinateur ne peuvent venir que d'un dossier d'envoi dédié (`mail.outbox_dir`), jamais d'un chemin libre : l'IA ne peut pas joindre n'importe quel fichier de votre machine.
+Pour l'envoi d'e-mails, tout passe par un brouillon : il est créé, modifié élément par élément (expéditeur, destinataires, objet, texte, signature, pièces jointes), relu avec `email_drafts_get`, puis envoyé avec `email_drafts_send` et `confirm`. Le brouillon reste visible dans le webmail. Les pièces jointes ajoutées depuis l'ordinateur ne peuvent venir que d'un dossier d'envoi dédié (`outbox.path`), jamais d'un chemin libre : l'IA ne peut pas joindre n'importe quel fichier de votre machine.
 
 Pour SSH, le terminal et les tâches cron, chaque action sensible (autoriser une IP ou une clé, supprimer une clé, exécuter une commande, envoyer une saisie au terminal, créer ou modifier une tâche planifiée) sera confirmée par vous dans votre client MCP, grâce à la demande de confirmation du protocole MCP (*elicitation*) : le serveur affiche l'action exacte et attend votre réponse. Ce n'est pas un paramètre `confirm` que l'IA pourrait remplir elle-même. Si votre client ne sait pas afficher cette demande, ces outils refusent d'agir. Les clés privées restent sur votre ordinateur et ne sont jamais lues par l'IA.
 

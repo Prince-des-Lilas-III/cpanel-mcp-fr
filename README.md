@@ -398,12 +398,13 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── diagnostics_site_get ......... domain: why a site does not work: HTTP, certificate, DNS, folder, PHP, errors. Results split into observed / probable_causes / hypotheses_to_verify / not_checked
 │   ├── diagnostics_performance_get ... domain, samples: why a site is slow: timing, compression, cache, resources, limit errors. Results split into observed / probable_causes / hypotheses_to_verify / not_checked
 │   ├── diagnostics_dependencies_get ... map of sites, shared folders, PHP versions, Node.js apps, Git repositories, databases; site → database only guessed by name, marked uncertain
-│   └── diagnostics_impact_get ....... [v2] tool, arguments: before a v2 action: resources touched, expected before/after, risks, prerequisites, whether it can be undone; an estimate, not a guarantee
+│   └── diagnostics_impact_get ....... [v2] tool*, args: what a write action would change (before / after), whether it touches the connector, how it would be approved, how to undo it, last time it was done; changes nothing. Done (0.28.0)
 ├── monitoring                    (on demand (no permanent process); an assistant's scheduled task can call it regularly)
 │   ├── monitoring_status_get ........ health summary (ok, warning, problem), problems seen by severity, top 5, points to verify, time of the measure
 │   ├── monitoring_disk_get .......... warn_percent: disk usage against a threshold, and what takes the most space
 │   └── monitoring_errors_get ........ domains, max_lines: recent errors per site: count by type, most frequent messages, 24 h trend
 ├── history                       (written by v2 actions, without secrets)
+│   ├── outbox_files_list ............ [v2] limit: names, sizes and dates of the files waiting in the outbox (the only folder files may be sent from); never their content. Done (0.28.0)
 │   └── history_changes_list ......... [v2] since, tool: write actions: asked, approved, refused, done or failed; date, tool, what changes, how to undo, assistant; passwords and tokens never recorded (history.log, mode 600). Done (0.27.0)
 ├── output
 │   └── output_page_get .............. cursor: next page of a result too long for one answer (60,000 characters per page); pages kept 10 minutes in memory, for the client that asked, never on disk
@@ -847,6 +848,13 @@ An action touching the connector itself says so in the same confirmation (and st
 
 First tool: `cron_email_set`. The others come in small groups, in the order of the planning document.
 
+Common base for the next tools (0.28.0):
+
+- **`diagnostics_impact_get`**: shows what a write action would do (before / after, connector touched or not, how it would be approved, how to undo it, last time it was done) **without changing anything**. Use it before asking for an action.
+- **Generated passwords** (mailboxes, FTP, MySQL… in the next versions): made on the machine that runs the connector, saved in the settings file under `generated_secrets` (mode 600), never returned to the AI. Every answer, error and history line goes through a filter that replaces them with `[masked]`; the terminal hides them too.
+- **Safe write of the settings file**: result checked, previous version kept as `config.json.bak`, new one written to a temporary file then renamed: a crash never leaves half a file, and a broken file is never overwritten.
+- **Outbox**: the only folder files may be taken from to be sent to the account (import, attachment, SSL key). Default: `outbox` next to the settings file; change it with `"outbox": { "path": "…", "max_mb": 50 }`. Tools take a **name inside it**, never a free path: absolute path, `..`, link leading out, folder or file too large are refused, and the content never goes through the AI. In remote mode the folder is on the server: put files there with the file manager or FTP. `outbox_files_list` shows what is waiting.
+
 ### Sign-in on the connector's pages
 
 The assistants' consent page, the approval pages (terminal, writes) and the management panel all ask for two fields: **User** and **Password**. The user is by default the connector's address (e.g. `mcp.example.com`); change it in the panel (Settings › Access) or with `"remote": { "owner_username": "…" }`. The password is the owner's, chosen with `remote-setup` — never the hosting one. A wrong user counts as a wrong password for the lockout after several attempts. Both fields are recognised by password managers.
@@ -964,7 +972,7 @@ npm test      # builds, then runs tests against a fake cPanel and a fake IMAP se
 
 Tools marked `[v2]` in the tree above will only be exposed if you enable them (e.g. `CPANEL_MODE=write`). Deletions and sending will require explicit confirmation, and generated passwords will stay on your machine.
 
-For email, sending always goes through a draft: it is created, edited one element at a time (sender, recipients, subject, text, signature, attachments), reviewed with `email_drafts_get`, then sent with `email_drafts_send` and `confirm`. The draft stays visible in webmail. Attachments added from the computer can only come from a dedicated outbox folder (`mail.outbox_dir`), never from a free path: the AI cannot attach any file of your machine.
+For email, sending always goes through a draft: it is created, edited one element at a time (sender, recipients, subject, text, signature, attachments), reviewed with `email_drafts_get`, then sent with `email_drafts_send` and `confirm`. The draft stays visible in webmail. Attachments added from the computer can only come from a dedicated outbox folder (`outbox.path`), never from a free path: the AI cannot attach any file of your machine.
 
 For SSH, the terminal and cron jobs, every sensitive action (allowing an IP or a key, deleting a key, running a command, sending input to the terminal, creating or changing a scheduled task) will be confirmed by you in your MCP client, through MCP's confirmation request (*elicitation*): the server shows the exact action and waits for your answer. It is not a `confirm` parameter the AI could fill in itself. If your client cannot show that request, these tools refuse to act. Private keys stay on your computer and are never read by the AI.
 

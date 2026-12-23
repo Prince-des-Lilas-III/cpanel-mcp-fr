@@ -12,6 +12,7 @@
 //
 // The output sent back to the AI has the connector's secrets masked (cPanel token, mailbox passwords…).
 // Every command run is logged (without its output) in terminal.log, next to the connections file.
+import { generatedSecrets } from "./secrets.js";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -158,6 +159,8 @@ export function secretsOf(ctx: Context): string[] {
   add(ctx.cfg.token);
   add(ctx.settings?.cpanel?.api_token);
   add(ctx.settings?.remote?.passwordHash);
+  for (const v of ctx.settings?.generatedSecrets ?? []) add(v);
+  for (const v of generatedSecrets()) add(v);
   for (const a of ctx.settings?.mail?.accounts ?? []) add((a as any).password);
   // Secret of the management panel's sessions
   try { if (ctx.settings?.remote?.statePath) add(readFileSync(join(dirname(ctx.settings.remote.statePath), "admin-secret"), "utf8").trim()); } catch { /* none yet */ }

@@ -15,6 +15,8 @@ import { z } from "zod";
 import { CpanelError } from "./cpanel.js";
 import { connectorConflicts, type ConnectorTarget } from "./connector.js";
 import { asList, type Context } from "./tools.js";
+import { listOutbox } from "./outbox.js";
+import { scrub } from "./secrets.js";
 
 export interface WritePreview {
   /** One sentence: what will change */
@@ -52,11 +54,11 @@ export function maskArgs(args: Record<string, unknown>): Record<string, unknown>
 // ---------------------------------------------------------------- change history
 
 export class ChangeHistory {
-  constructor(readonly path: string) {}
+  constructor(readonly path: string, readonly extraSecrets: () => string[] = () => []) {}
   add(entry: Record<string, unknown>) {
     try {
       mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
-      appendFileSync(this.path, JSON.stringify({ time: new Date().toISOString(), ...entry }) + "\n", { mode: 0o600 });
+      appendFileSync(this.path, scrub(JSON.stringify({ time: new Date().toISOString(), ...entry }), this.extraSecrets()) + "\n", { mode: 0o600 });
       chmodSync(this.path, 0o600);
     } catch { /* the history must not stop the action */ }
   }
@@ -78,7 +80,8 @@ export function historyPath(ctx: Context): string {
 
 // ---------------------------------------------------------------- registration
 
-const text = (t: string, isError = false) => ({ content: [{ type: "text" as const, text: t }], ...(isError ? { isError: true } : {}) });
+// Every answer goes through scrub(): a generated password can never reach the AI, even inside an error.
+const text = (t: string, isError = false) => ({ content: [{ type: "text" as const, text: scrub(t) }], ...(isError ? { isError: true } : {}) });
 const callerOf = (extra: any) => String(extra?.authInfo?.clientId ?? "local");
 
 export function registerWriteTools(server: McpServer, ctx: Context, tools: WriteToolDef[], history: ChangeHistory): string[] {
@@ -171,6 +174,65 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
       }
     );
   }
+
+  // Preview of an action without doing it (and how to undo it, with the last time it was done).
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  if (tools.length) {
+    server.registerTool(
+      "diagnostics_impact_get",
+      {
+        title: "Impact of a change, before doing it",
+        description:
+          "Shows what a write action would change (before / after), whether it touches the connector, how it would be approved and how to undo it, without changing anything. Also gives the last time this action was done and its undo",
+        inputSchema: {
+          tool: z.enum(tools.map((t) => t.name) as [string, ...string[]]).describe("Write tool to preview"),
+          args: z.record(z.string(), z.any()).default({}).describe("Arguments you would give to that tool"),
+        },
+        annotations: { readOnlyHint: true },
+      },
+      async ({ tool, args }: { tool: string; args: Record<string, unknown> }) => {
+        const t = byName.get(tool)!;
+        const parsed = z.object(t.input).strict().safeParse(args ?? {});
+        if (!parsed.success) return text(`Invalid arguments for ${tool}: ${parsed.error.issues.map((i) => `${i.path.join(".") || "args"}: ${i.message}`).join("; ")}`, true);
+        try {
+          const preview = await t.preview(ctx, parsed.data);
+          const conflicts = preview.target ? await connectorConflicts(ctx, preview.target) : [];
+          const last = history.list(200, tool).find((e: any) => e.outcome === "done");
+          return text(JSON.stringify({
+            changes_nothing: true,
+            tool,
+            would_do: preview.summary,
+            before_after: preview.details ?? [],
+            undo: preview.undo ?? "no automatic undo for this action",
+            touches_connector: conflicts,
+            would_be: conflicts.length && ctx.settings?.connectorProtection.ask === false
+              ? "refused (touches the connector, connector_protection.ask = false)"
+              : ctx.remoteMode ? "approved by the user on a page of the connector" : "approved by the user in a confirmation window",
+            last_done: last ? { time: last.time, summary: last.summary, undo: last.undo } : null,
+          }, null, 2));
+        } catch (e) {
+          return text(e instanceof CpanelError ? e.message : `Unexpected error: ${(e as Error).message}`, true);
+        }
+      }
+    );
+    names.push("diagnostics_impact_get");
+  }
+
+  server.registerTool(
+    "outbox_files_list",
+    {
+      title: "Files waiting in the outbox",
+      description:
+        "Names, sizes and dates of the files the user put in the outbox, the only folder files may be taken from to be sent to the account. Never shows their content",
+      inputSchema: { limit: z.number().int().min(1).max(500).default(200) },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ limit }: { limit: number }) => {
+      const r = listOutbox(ctx, limit ?? 200);
+      return text(JSON.stringify({ ...r, note: r.exists ? undefined : "The outbox does not exist yet: the user creates this folder and puts the files there." }, null, 2));
+    }
+  );
+  names.push("outbox_files_list");
 
   server.registerTool(
     "history_changes_list",

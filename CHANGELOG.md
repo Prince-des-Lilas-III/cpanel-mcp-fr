@@ -3,6 +3,17 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.32.0 — 2026-12-23
+
+### Added
+- Every write action needs a `reason` from the AI (one sentence), shown on the approval page with the target, and kept in the history.
+- History entries keep date and time, connection, action, target, reason, outcome; new panel page **Historique** (Paris time, newest first, filter by connection, everything escaped).
+- Setting "Modifications simples" (`"write": { "approval": "connector_only" }`, or `connections.<id>.write_approval`): simple actions (level 1) run without asking, unless they touch the connector or open access (permissions given to the group or others, file list shown to visitors). The terminal and every other tool keep asking. Default: always ask. `workspace_info_get` tells the AI which rule applies.
+
+### Fixed
+- `files_indexes_set`: the current setting is read when cPanel gives it as a plain string (the approval page showed "comme le dossier parent" instead of "aucune liste"; fourth real-server test).
+- History: long text arguments (file contents) are shortened (start and size) instead of copied whole.
+
 ## 0.31.4 — 2026-12-23
 
 ### Fixed

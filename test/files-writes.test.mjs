@@ -70,8 +70,10 @@ async function connect({ raw = {}, answer = { action: "accept", content: { allow
   const asked = [];
   client.setRequestHandler(ElicitRequestSchema, async (req) => { asked.push(req.params.message); return answer; });
   await Promise.all([server.connect(a), client.connect(b)]);
-  const call = async (name, args) => {
-    const r = await client.callTool({ name, arguments: args });
+  const call = async (name, args, { noReason = false } = {}) => {
+    const a = { ...args };
+    if (!noReason && !a.approval_id && !a.reason && name !== "diagnostics_impact_get") a.reason = "test du connecteur";
+    const r = await client.callTool({ name, arguments: a });
     let json = null; try { json = JSON.parse(r.content[0].text); } catch {}
     return { error: !!r.isError, text: r.content[0].text, json };
   };
@@ -194,4 +196,68 @@ test("missing UAPI functions are recognised in the server's words", async () => 
   const { CpanelError } = await import("../dist/cpanel.js");
   for (const m of ["Fileman::rename_file failed: The system could not find the function “rename_file” in the module “Fileman”.", "Unknown function", "Failed to load module “CCS”"]) assert.ok(missingFunction(new CpanelError(m, "api")), m);
   assert.ok(!missingFunction(new CpanelError("The destination already exists.", "api")));
+});
+
+test("indexing read in every shape cPanel gives it; long contents shortened in the history", async () => {
+  const { indexingOf, maskArgs } = await import("../dist/writes.js");
+  assert.equal(indexingOf("disabled"), "disabled");
+  assert.equal(indexingOf([{ type: "fancy" }]), "fancy");
+  assert.equal(indexingOf({ state: "standard" }), "standard");
+  assert.equal(indexingOf(null), "inherit");
+  assert.equal(indexingOf("<b>x</b>"), "inherit");
+  const long = "a".repeat(5000);
+  const m = maskArgs({ path: "x", content: long, password: "p" });
+  assert.equal(m.path, "x");
+  assert.equal(m.password, "[masked]");
+  assert.match(m.content, /^a{80}… \[5000 bytes\]$/);
+});
+
+test("every change needs a reason; the history keeps date, connection, action, target and reason", async () => {
+  const c = await connect();
+  const n = c.asked.length;
+  const no = await c.call("files_folder_create", { path: "public_html/test-r" }, { noReason: true });
+  assert.equal(no.error, true);
+  assert.match(no.text, /Give a reason/);
+  assert.equal(c.asked.length, n, "nothing asked without a reason");
+  const ok = await c.call("files_folder_create", { path: "public_html/test-r", reason: "dossier pour les essais" });
+  assert.equal(ok.error, false, ok.text);
+  const h = c.history().filter((x) => x.outcome === "done").at(-1);
+  assert.ok(h.time && !Number.isNaN(Date.parse(h.time)));
+  assert.equal(h.tool, "files_folder_create");
+  assert.match(h.summary, /Créer le dossier/);
+  assert.deepEqual(h.target, ["/home/demo/public_html/test-r"]);
+  assert.equal(h.reason, "dossier pour les essais");
+  assert.ok(h.client);
+  assert.match(c.asked.at(-1) ?? "", /Créer le dossier/);
+});
+
+test("simple changes without asking when chosen, except connector and opening access; terminal untouched", async () => {
+  const c = await connect({ raw: { write: { enabled: true, approval: "connector_only" } } });
+  const mk = await c.call("files_folder_create", { path: "public_html/test-s", reason: "essai sans demande" });
+  assert.equal(mk.error, false, mk.text);
+  assert.equal(c.asked.length, 0, "not asked");
+  assert.match(mk.json.approval, /without asking/);
+  assert.ok(c.fake.fs.has("/home/demo/public_html/test-s"));
+  const h = c.history().at(-1);
+  assert.equal(h.outcome, "done");
+  assert.match(h.how, /without asking/);
+  assert.equal(h.reason, "essai sans demande");
+  // the guards still apply
+  assert.match((await c.call("files_create", { path: "public_html/index.php", content: "x" })).text, /never overwritten/);
+  // tightening permissions: simple; opening them: asked
+  const tighter = await c.call("files_permissions_set", { path: "public_html/index.php", mode: "600" });
+  assert.equal(tighter.error, false, tighter.text);
+  assert.equal(c.asked.length, 0);
+  await c.call("files_permissions_set", { path: "public_html/index.php", mode: "644" });
+  assert.equal(c.asked.length, 1, "giving read access back to others is asked");
+  assert.match(c.asked.at(-1), /Droits de/);
+  // showing the file list to visitors: asked; hiding it: not
+  await c.call("files_indexes_set", { dir: "public_html", indexing: "disabled" });
+  assert.equal(c.asked.length, 1);
+  await c.call("files_indexes_set", { dir: "public_html", indexing: "fancy" });
+  assert.equal(c.asked.length, 2);
+  // per connection: the general setting can be overridden
+  const strict = await connect({ raw: { write: { enabled: true, approval: "connector_only" }, connections: { c1: { write_approval: "always" } } }, clientId: "c1" });
+  await strict.call("files_folder_create", { path: "public_html/test-t" });
+  assert.equal(strict.asked.length, 1);
 });

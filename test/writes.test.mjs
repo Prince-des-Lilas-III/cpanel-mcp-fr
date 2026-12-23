@@ -56,7 +56,9 @@ async function connect({ write = true, answer, remote = false, env = {} } = {}) 
   if (answer) client.setRequestHandler(ElicitRequestSchema, async (req) => { asked.push(req.params); return answer; });
   await Promise.all([server.connect(a), client.connect(b)]);
   const call = async (name, args = {}) => {
-    const r = await client.callTool({ name, arguments: args });
+    const a = { ...args };
+    if (!a.approval_id && !a.reason && !["diagnostics_impact_get", "history_changes_list", "outbox_files_list"].includes(name)) a.reason = "test du connecteur";
+    const r = await client.callTool({ name, arguments: a });
     let json = null; try { json = JSON.parse(r.content[0].text); } catch {}
     return { error: !!r.isError, text: r.content[0].text, json };
   };
@@ -146,7 +148,7 @@ test("an action touching the connector says so in the confirmation; refused when
     const asked = [];
     client.setRequestHandler(ElicitRequestSchema, async (req) => { asked.push(req.params); return { action: "accept", content: { allow: true } }; });
     await Promise.all([server.connect(a), client.connect(b)]);
-    const r = await client.callTool({ name: "files_fake_write", arguments: { path: "mcp-app/config.json" } });
+    const r = await client.callTool({ name: "files_fake_write", arguments: { path: "mcp-app/config.json", reason: "test du connecteur" } });
     if (ask) { assert.match(asked[0].message, /touche le connecteur/); assert.equal(ran, 1); }
     else { assert.equal(r.isError, true); assert.match(r.content[0].text, /ask = false/); assert.equal(asked.length, 0); assert.equal(ran, 0); }
   }
@@ -290,11 +292,11 @@ test("a generated password never reaches the AI or the history, even in an error
   const client = new Client({ name: "t", version: "1" }, { capabilities: { elicitation: {} } });
   client.setRequestHandler(ElicitRequestSchema, async () => ({ action: "accept", content: { allow: true } }));
   await Promise.all([server.connect(a), client.connect(b)]);
-  const ok = await client.callTool({ name: "email_fake_create", arguments: { address: "a@example.com" } });
+  const ok = await client.callTool({ name: "email_fake_create", arguments: { address: "a@example.com", reason: "test du connecteur" } });
   assert.ok(pw && !ok.content[0].text.includes(pw));
   assert.match(ok.content[0].text, /generated_secrets\.email:a@example\.com/);
   fail.on = true;
-  const ko = await client.callTool({ name: "email_fake_create", arguments: { address: "b@example.com" } });
+  const ko = await client.callTool({ name: "email_fake_create", arguments: { address: "b@example.com", reason: "test du connecteur" } });
   assert.equal(ko.isError, true);
   assert.ok(!ko.content[0].text.includes(pw));
   assert.match(ko.content[0].text, /\[masked\]/);

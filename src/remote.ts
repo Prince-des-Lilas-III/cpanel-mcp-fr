@@ -662,7 +662,7 @@ function approvalPage(a: Approval, host: string, error?: string, username = ""):
 <div class="card"><div class="head">${a.type === "write" ? "Modification demandée" : "Commande demandée"}</div><div class="body">
 <p style="margin-top:0"><strong>${esc(a.clientName)}</strong> demande ${a.type === "write" ? `l'action <code>${esc(a.tool ?? "")}</code>` : "à lancer"} :</p>
 <pre>${esc(a.command)}</pre>
-<dl class="facts">${a.type === "write" ? "" : `<dt>Dossier</dt><dd><code>${esc(a.cwd)}</code></dd>`}<dt>Raison donnée par l'IA</dt><dd>${esc(a.reason)} <span class="muted">(non vérifiée)</span></dd></dl>
+<dl class="facts">${a.type === "write" ? (a.cwd ? `<dt>Cible</dt><dd>${a.cwd.split("\n").map((x) => `<code>${esc(x)}</code>`).join("<br>")}</dd>` : "") : `<dt>Dossier</dt><dd><code>${esc(a.cwd)}</code></dd>`}<dt>Raison donnée par l'IA</dt><dd>${esc(a.reason)} <span class="muted">(non vérifiée)</span></dd></dl>
 ${a.notes.length ? `<h2>À savoir</h2><ul>${a.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
 <form method="post" action="${esc(a.id)}" autocomplete="on">
 ${kinds[a.kind] ?? ""}
@@ -690,7 +690,7 @@ export interface RemoteAppOptions {
   /** Approval requests (terminal and write tools); defaults to the terminal's */
   approvals?: TerminalService;
   /** Management panel at /admin (settings admin_panel) */
-  admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void; home?: () => string; deny?: string[]; catalog?: () => import("./rights.js").CatalogEntry[] };
+  admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void; home?: () => string; deny?: string[]; catalog?: () => import("./rights.js").CatalogEntry[]; historyFile?: string };
 }
 
 export function createRemoteApp({ rs, state, makeServer, terminal, approvals = terminal, admin }: RemoteAppOptions) {

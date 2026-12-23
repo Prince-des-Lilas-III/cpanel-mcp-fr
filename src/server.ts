@@ -12,7 +12,7 @@ import { branchOf, expandToolsets, toolsetAllows } from "./toolsets.js";
 import { homeDir, workspaceOf } from "./workspace.js";
 import { branchOff } from "./rights.js";
 
-export const VERSION = "0.31.4";
+export const VERSION = "0.32.0";
 const MAX_OUTPUT = 60_000;
 
 // ---------------------------------------------------------------- pagination of long results
@@ -114,7 +114,11 @@ export async function buildServer(ctx: Context, pre?: Detected) {
       const whole = ws === home;
       const rules = [
         whole ? "File tools reach the whole home folder, except blocked paths." : "File tools only reach the working folder; relative paths start there.",
-        writeEnabled(ctx) ? "Every change to the account is approved by the user (page of the connector or confirmation window) and written to the change history." : "No change to the account: write tools are not offered to you.",
+        !writeEnabled(ctx)
+          ? "No change to the account: write tools are not offered to you."
+          : ctx.settings?.write?.approval === "connector_only"
+            ? "Simple changes (level 1: files, cron address…) run at once without asking the user, unless they touch the connector or open access (permissions for others, file listing for visitors); every other change is approved by the user. Everything goes to the change history: act only on what the user asked."
+            : "Every change to the account is approved by the user (page of the connector or confirmation window) and written to the change history.",
         ...(ctx.terminal
           ? [
               "Terminal: commands run in the working folder; a command without risk is asked the first time for you, another is asked or free during a duration the user chooses.",
@@ -142,6 +146,7 @@ export async function buildServer(ctx: Context, pre?: Detected) {
                 branches_turned_off: ctx.branchesOff ?? [],
                 tools_turned_off: [...ctx.cfg.disabledTools],
                 write_tools: writeEnabled(ctx),
+                simple_changes_without_asking: writeEnabled(ctx) && ctx.settings?.write?.approval === "connector_only",
                 terminal: !!ctx.terminal,
               },
               rules,

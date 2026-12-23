@@ -852,6 +852,10 @@ Tools that change the account are only offered with `"write": { "enabled": true 
 
 An action touching the connector itself says so in the same confirmation (and stays refused with `connector_protection.ask = false`). Every action — asked, approved, refused, done or failed — is written to `history.log` (mode 600, no password or token); `history_changes_list` shows it.
 
+**Reason and history.** Every change needs a `reason` given by the AI (one sentence). The history (`history_changes_list`, and the panel's **Historique** page) keeps the date and time, the connection, the action, the target, the reason and the outcome — never a password or token; long texts (file contents) are shortened.
+
+**Simple changes without asking (opt-in).** In Settings › Règles, or in one assistant's workspace, "Modifications simples" can be set to *without asking, unless they touch the connector or open access*. Then the level-1 tools (files, cron address) run at once and go to the history. Still asked every time: anything touching the connector, actions that open access (permissions given to the group or others, file list shown to visitors), the terminal, and every tool of the next levels (passwords, DNS, deletions…). The guards stay (working folder, blocked paths, never overwrite, no world-writable permissions). Risk: a trapped text read by the AI could make it change files of its working folder — prefer a narrow working folder.
+
 First tool: `cron_email_set`. Since 0.31.0, the file tools of level 1: `files_folder_create`, `files_create`, `files_rename`, `files_trash_restore`, `files_indexes_set`, `files_permissions_set` — paths start from the assistant's working folder, nothing is ever overwritten, world-writable permissions are refused. The others come in small groups, in the order of the planning document.
 
 Common base for the next tools (0.28.0):

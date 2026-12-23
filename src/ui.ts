@@ -147,6 +147,11 @@ ul.steps li{display:flex;gap:.6rem;align-items:center;padding:.3rem 0;font-size:
 ul.steps .ic{width:1.2rem;text-align:center;font-weight:700}
 ul.steps li.done .ic{color:#2e9e57}ul.steps li.running .ic{color:var(--accent)}ul.steps li.failed .ic{color:var(--red)}
 ul.steps li.waiting{color:var(--muted)}
+table.hist td{vertical-align:top;font-size:.86rem}
+table.hist code{font-size:.78rem;word-break:break-all}
+.badge{display:inline-block;padding:.05rem .45rem;border-radius:3px;font-size:.76rem;font-weight:600;border:1px solid}
+.badge.ok{background:var(--green-bg);border-color:#bfe0c3;color:#226b3c}.badge.note{background:var(--info-bg);border-color:#cfd7e1}
+.badge.warn{background:var(--warn-bg);border-color:#f3d39b}.badge.danger{background:var(--red-bg);border-color:#efc3c1;color:var(--red)}
 @media (max-width:760px){.shell{grid-template-columns:1fr}.side{padding:1rem}.brand{padding-bottom:.8rem}
 .side nav{flex-direction:row;flex-wrap:wrap}.side nav a,.side nav button{width:auto;padding:.5rem .75rem}.side nav .sep{display:none}
 .content{padding:1.3rem 1rem 2rem}h1{font-size:1.6rem}}

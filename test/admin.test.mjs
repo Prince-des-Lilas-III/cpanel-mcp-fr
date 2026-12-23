@@ -287,3 +287,27 @@ test("update progress bar: weighted steps, running step, done = 100 %, failed sh
   assert.equal(failed.steps[3].state, "failed");
   assert.ok(failed.percent < 100);
 });
+
+test("history page: date and time, connection, action, target, reason, outcome; escaped; filter by connection", async () => {
+  const a = await start({}, (dir) => {
+    const f = join(dir, "history.log");
+    writeFileSync(f, [
+      { time: "2026-12-23T11:54:54.176Z", tool: "files_folder_create", summary: "Créer le dossier /home/demo/test-mcp", target: ["/home/demo/test-mcp"], reason: "essai <b>gras</b>", outcome: "done", how: "approved on the connector's page", client: "Claude" },
+      { time: "2026-12-23T12:00:00.000Z", tool: "files_rename", summary: "Renommer", target: ["/home/demo/a", "/home/demo/b"], reason: "ranger", outcome: "done", how: "without asking (simple action)", client: "ChatGPT" },
+    ].map((x) => JSON.stringify(x)).join("\n") + "\n");
+    return { historyFile: f };
+  });
+  try {
+    await a.login();
+    const p = await a.req("/admin/history");
+    assert.equal(p.status, 200);
+    assert.match(p.text, /Date et heure<\/th><th>Connexion<\/th><th>Action<\/th><th>Cible<\/th><th>Raison<\/th><th>Résultat/);
+    assert.match(p.text, /23\/12\/2026 12:54:54/, "Paris time");
+    assert.match(p.text, /essai &lt;b&gt;gras&lt;\/b&gt;/);
+    assert.ok(p.text.indexOf("ranger") < p.text.indexOf("essai"), "newest first");
+    assert.match(p.text, /sans demande/);
+    const f = await a.req("/admin/history?connection=Claude");
+    assert.ok(!f.text.includes("ranger"));
+    assert.match(f.text, /test-mcp/);
+  } finally { await a.close(); }
+});

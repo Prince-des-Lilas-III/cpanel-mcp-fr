@@ -134,7 +134,7 @@ export function connectionCtx(base: Context, clientId: string | undefined, opts:
   if (s) {
     ctx.settings = {
       ...s,
-      write: { ...s.write, enabled: own?.write ?? s.write.enabled },
+      write: { ...s.write, enabled: own?.write ?? s.write.enabled, approval: own?.writeApproval ?? s.write.approval ?? "always" },
       terminal: { ...s.terminal, enabled: own?.terminal ?? s.terminal.enabled, timeoutSeconds: own?.terminalTimeoutSeconds ?? s.terminal.timeoutSeconds },
       pagination: { ...s.pagination, enabled: own?.pagination ?? s.pagination.enabled },
     };

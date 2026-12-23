@@ -210,13 +210,13 @@ test("write actions outside the workspace are refused before asking", async () =
   let asked = 0;
   client.setRequestHandler(ElicitRequestSchema, async () => { asked++; return { action: "accept", content: { allow: true } }; });
   await Promise.all([server.connect(a), client.connect(b)]);
-  const out = await client.callTool({ name: "files_fake_write", arguments: { path: "/home/demo/mail/x" } });
+  const out = await client.callTool({ name: "files_fake_write", arguments: { path: "/home/demo/mail/x", reason: "test du connecteur" } });
   assert.equal(out.isError, true);
   assert.match(out.content[0].text, /outside your workspace/i);
   assert.equal(asked, 0); assert.equal(ran, 0);
   const prev = await client.callTool({ name: "diagnostics_impact_get", arguments: { tool: "files_fake_write", args: { path: "mail/x" } } });
   assert.match(prev.content[0].text, /outside your workspace/);
-  const inside = await client.callTool({ name: "files_fake_write", arguments: { path: "/home/demo/public_html/x" } });
+  const inside = await client.callTool({ name: "files_fake_write", arguments: { path: "/home/demo/public_html/x", reason: "test du connecteur" } });
   assert.equal(inside.isError, undefined);
   assert.equal(ran, 1);
 });

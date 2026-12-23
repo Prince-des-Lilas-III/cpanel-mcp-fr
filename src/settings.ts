@@ -35,7 +35,7 @@ export interface Settings {
    *  ask: false = changes to it are always refused, even with the user's confirmation. */
   connectorProtection: { paths: string[]; domains: string[]; tokenNames: string[]; ask: boolean };
   /** Write tools (v2): off unless "write": { "enabled": true } (or CPANEL_MODE=write) */
-  write: { enabled: boolean };
+  write: { enabled: boolean; approval: WriteApproval };
   /** Management panel at /admin (remote mode), owner password required; "admin_panel": false turns it off */
   adminPanel: boolean;
   /** Terminal (v2, remote mode only): off unless "terminal": { "enabled": true } */
@@ -56,6 +56,10 @@ export interface Settings {
   branchesOff: string[];
 }
 
+/** "always": every action asks the user; "connector_only": simple actions (level 1) run without asking, unless they
+ *  touch the connector. */
+export type WriteApproval = "always" | "connector_only";
+
 export interface ConnectionSettings {
   /** Name shown in the panel and to the AI */
   label?: string;
@@ -75,6 +79,8 @@ export interface ConnectionSettings {
   terminalTimeoutSeconds?: number;
   /** Long results cut into pages */
   pagination?: boolean;
+  /** Approval of simple write actions for this connection */
+  writeApproval?: WriteApproval;
 }
 
 export interface RemoteSettings {
@@ -142,7 +148,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
     connectorProtection: { paths: [], domains: [], tokenNames: [], ask: true },
     terminal: { enabled: false, timeoutSeconds: 60, maxOutputKb: 64 },
     adminPanel: true,
-    write: { enabled: false },
+    write: { enabled: false, approval: "always" },
     outbox: { path: join(dirname(path), "outbox"), maxBytes: 50 * 1024 * 1024 },
     generatedSecrets: [],
     connections: {},
@@ -209,6 +215,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   }
   if (raw?.admin_panel === false) s.adminPanel = false;
   if (raw?.write?.enabled === true) s.write.enabled = true;
+  if (raw?.write?.approval === "connector_only") s.write.approval = "connector_only";
   {
     const ob = raw?.outbox ?? {};
     if (typeof ob.path === "string" && ob.path.trim()) s.outbox.path = ob.path.trim().replace(/^~(?=$|[\\/])/, homedir());
@@ -233,6 +240,7 @@ export function loadSettings(env: NodeJS.ProcessEnv = process.env): Settings {
       if (typeof v.terminal === "boolean") c.terminal = v.terminal;
       if (typeof v.terminal_timeout_seconds === "number" && Number.isFinite(v.terminal_timeout_seconds)) c.terminalTimeoutSeconds = Math.min(600, Math.max(5, Math.round(v.terminal_timeout_seconds)));
       if (typeof v.pagination === "boolean") c.pagination = v.pagination;
+      if (v.write_approval === "always" || v.write_approval === "connector_only") c.writeApproval = v.write_approval;
       s.connections[id] = c;
     }
   }

@@ -40,6 +40,8 @@ export interface AdminOptions {
   deny?: string[];
   /** Every tool of the connector with its availability on this account (for the rights switches) */
   catalog?: () => CatalogEntry[];
+  /** Change history of the write tools (history.log) */
+  historyFile?: string;
 }
 
 // ---------------------------------------------------------------- rights by branch (switches, no script)
@@ -464,6 +466,7 @@ export function applyConnectionForm(raw: any, id: string, body: any, home?: stri
     if (w !== (raw.write?.enabled === true)) c.write = w;
     if (t !== (raw.terminal?.enabled === true)) c.terminal = t;
     const pg = TRI(body.pagination); if (pg !== undefined) c.pagination = pg;
+    if (body.write_approval === "always" || body.write_approval === "connector_only") c.write_approval = body.write_approval;
   } else {
     for (const k of ["write", "terminal", "pagination"]) { const v = TRI(body[k]); if (v !== undefined) c[k] = v; }
   }
@@ -517,6 +520,8 @@ export function applySettingsForm(raw: any, body: any, home?: string, catalog: C
   raw.terminal = { ...(raw.terminal ?? {}), enabled: body.terminal_enabled === "on", timeout_seconds: tTimeout, max_output_kb: tOut };
   raw.connector_protection = { ...(raw.connector_protection ?? {}), ask: body.connector_ask === "on" };
   raw.write = { ...(raw.write ?? {}), enabled: body.write_enabled === "on" };
+  if (body.write_approval === "connector_only") raw.write.approval = "connector_only";
+  else delete raw.write.approval;
   raw.pagination = { ...(raw.pagination ?? {}), enabled: body.pagination_enabled === "on", ttl_minutes: pgTtl };
   return [];
 }
@@ -536,7 +541,7 @@ export function mountAdmin(app: Express, o: AdminOptions) {
   const form = express.urlencoded({ extended: false, limit: "16kb" });
   const cookieFlags = `Path=/admin; HttpOnly; SameSite=Lax${o.secure ? "; Secure" : ""}`;
 
-  const NAV: [string, string][] = [["/admin", "Tableau de bord"], ["/admin/settings", "Réglages"], ["/admin/connections", "Connexions"], ["/admin/update", "Mise à jour"]];
+  const NAV: [string, string][] = [["/admin", "Tableau de bord"], ["/admin/settings", "Réglages"], ["/admin/connections", "Connexions"], ["/admin/history", "Historique"], ["/admin/update", "Mise à jour"]];
   const layout = (title: string, body: string, csrf?: string, extraHead = "", current = "") =>
     page({
       title, host: o.host, head: extraHead,
@@ -642,6 +647,8 @@ ${PRESET_NAMES.map((p) => `<label class="check"><input type="checkbox" name="red
 ${rightsBlock({ catalog: cat(), off: [...(raw.branches_off ?? []), ...offByToolsets(cat(), raw.toolsets)], write: { name: "write_enabled", on: raw.write?.enabled === true }, terminal: { name: "terminal_enabled", on: raw.terminal?.enabled === true } })}
 <p class="muted">S'applique à toutes les IA ; chacune peut avoir moins de branches dans son espace de travail (Connexions). Une branche coupée ici ne peut pas être rallumée pour une IA.</p></fieldset>
 <fieldset><legend>Règles (par défaut)</legend>
+<label>Modifications simples (fichiers, adresse des tâches planifiées…) <select name="write_approval"><option value="always"${raw.write?.approval !== "connector_only" ? " selected" : ""}>Toujours me demander</option><option value="connector_only"${raw.write?.approval === "connector_only" ? " selected" : ""}>Sans demande, sauf si elles touchent le connecteur ou ouvrent un accès</option></select></label>
+<p class="muted">Le terminal, les actions plus risquées et celles qui touchent le connecteur restent toujours demandées. Chaque IA peut avoir son propre réglage (Connexions).</p>
 <label class="check"><input type="checkbox" name="pagination_enabled"${chk(raw.pagination?.enabled !== false)}> Couper les longs résultats en pages</label>
 <label>Conservation des pages (minutes) <input type="number" name="pagination_ttl" min="1" max="60" value="${raw.pagination?.ttl_minutes ?? 10}"></label></fieldset>
 <fieldset><legend>Dossier de travail par défaut</legend>
@@ -712,6 +719,29 @@ ${btn("terminal", "all", "Retirer toutes les autorisations du terminal")}` : ""}
 <h2>Tout couper</h2>${btn("connection", "all", "Déconnecter tous les assistants")}`, csrf));
   });
 
+  // --- history of the changes (write tools): date and time, connection, action, target, reason, outcome
+  app.get("/admin/history", (req, res) => {
+    const csrf = guard(req, res);
+    if (!csrf) return;
+    let rows: any[] = [];
+    try {
+      if (o.historyFile && existsSync(o.historyFile)) {
+        rows = readFileSync(o.historyFile, "utf8").trim().split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+      }
+    } catch { /* unreadable */ }
+    const who = String(req.query.connection ?? "");
+    const all = rows.reverse();
+    const shown = (who ? all.filter((r) => r.client === who) : all).slice(0, 300);
+    const names = [...new Set(all.map((r) => String(r.client ?? "")))].filter(Boolean);
+    const OUT: Record<string, [string, string]> = { done: ["Faite", "ok"], asked: ["Demandée", "note"], refused: ["Refusée", "warn"], failed: ["Échouée", "danger"] };
+    const date = (t: string) => { try { return new Date(t).toLocaleString("fr-FR", { timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "medium" }); } catch { return t; } };
+    send(res, 200, layout("Historique", `
+<p>Chaque modification faite par une IA, demandée ou non : date et heure (Paris), connexion, action, cible, raison donnée par l'IA et résultat. Aucun mot de passe ni jeton n'y est noté.</p>
+${names.length > 1 ? `<p>Connexion : <a href="/admin/history">toutes</a>${names.map((n) => ` · <a href="/admin/history?connection=${encodeURIComponent(n)}">${esc(n)}</a>`).join("")}</p>` : ""}
+${shown.length ? `<table class="hist"><tr><th>Date et heure</th><th>Connexion</th><th>Action</th><th>Cible</th><th>Raison</th><th>Résultat</th></tr>
+${shown.map((r) => { const [label, cls] = OUT[r.outcome] ?? [String(r.outcome ?? "?"), "note"]; return `<tr><td>${esc(date(r.time))}</td><td>${esc(r.client ?? "")}</td><td><code>${esc(r.tool ?? "")}</code><br>${esc(r.summary ?? "")}</td><td>${(Array.isArray(r.target) ? r.target : []).map((x: string) => `<code>${esc(x)}</code>`).join("<br>") || "—"}</td><td>${esc(r.reason ?? "—")}</td><td><span class="badge ${cls}">${esc(label)}</span>${r.how && r.outcome === "done" ? `<br><span class="muted">${esc(r.how.startsWith("without") ? "sans demande" : "approuvée")}</span>` : ""}${r.error ? `<br><span class="muted">${esc(String(r.error).slice(0, 160))}</span>` : ""}</td></tr>`; }).join("")}</table>` : "<p>Aucune modification pour l'instant.</p>"}`, csrf));
+  });
+
   // --- settings of one connection
   const knownClient = (id: string) => {
     const c = o.connections();
@@ -732,6 +762,7 @@ ${btn("terminal", "all", "Retirer toutes les autorisations du terminal")}` : ""}
     c.terminal = b.terminal === "on";
     const pg = TRI(b.pagination); if (pg !== undefined) c.pagination = pg;
     if (/^\d+$/.test(String(b.terminal_timeout ?? "").trim())) c.terminal_timeout_seconds = Number(b.terminal_timeout);
+    if (b.write_approval === "always" || b.write_approval === "connector_only") c.write_approval = b.write_approval;
     return c;
   };
   const connectionPage = (csrf: string, id: string, raw: any, errors: string[] = [], saved = false, view?: any) => {
@@ -766,10 +797,12 @@ ${rightsBlock({
 <fieldset><legend>Règles</legend>
 <label>Découpage des longs résultats en pages ${tri("pagination", c.pagination, raw.pagination?.enabled !== false)}</label>
 <label>Délai maximal d'une commande (secondes) <input type="number" name="terminal_timeout" min="5" max="600" value="${c.terminal_timeout_seconds ?? ""}" placeholder="${raw.terminal?.timeout_seconds ?? 60}"></label>
+<label>Modifications simples (fichiers, adresse des tâches planifiées…) <select name="write_approval"><option value=""${c.write_approval === undefined ? " selected" : ""}>Réglage général (${raw.write?.approval === "connector_only" ? "sans demande sauf connecteur" : "toujours me demander"})</option><option value="always"${c.write_approval === "always" ? " selected" : ""}>Toujours me demander</option><option value="connector_only"${c.write_approval === "connector_only" ? " selected" : ""}>Sans demande, sauf si elles touchent le connecteur ou ouvrent un accès</option></select></label>
+<p class="muted">Sans demande : l'action est faite tout de suite et notée dans l'historique. Le terminal, les actions des niveaux suivants (mots de passe, DNS, suppressions…), celles qui touchent le connecteur et celles qui ouvrent un accès restent toujours demandées. Risque : un texte piégé lu par l'IA pourrait lui faire modifier des fichiers de son dossier de travail.</p>
 <p style="margin-top:1rem"><strong>Toujours appliquées :</strong></p>
 <ul class="rules">
 <li>Les outils de fichiers ne sortent pas du dossier de travail ; les chemins relatifs partent de là.</li>
-<li>Chaque modification du compte demande ton accord sur une page protégée par ton mot de passe, et va dans l'historique.</li>
+<li>Chaque modification du compte va dans l'historique ; elle demande ton accord sur une page protégée par ton mot de passe, sauf les modifications simples si tu l'as choisi ci-dessus.</li>
 <li>Terminal : une commande sans risque est demandée la 1<sup>re</sup> fois pour cet assistant ; une autre est demandée, ou libre pendant la durée que tu choisis ; une commande qui peut sortir du dossier, ou qui touche le connecteur, est demandée à chaque fois.</li>
 <li>Fichiers sensibles (clés, mots de passe, dossier du connecteur) jamais lisibles ; secrets masqués dans les réponses.</li>
 </ul></fieldset>

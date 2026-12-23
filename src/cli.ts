@@ -8,7 +8,7 @@ import { appRoot as connectorAppRoot } from "./connector.js";
 import { TerminalService } from "./terminal.js";
 import { writeEnabled } from "./writes.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { loadConfig } from "./config.js";
@@ -100,7 +100,7 @@ export async function runRemote() {
     makeServer,
     terminal: ctx.terminal,
     approvals: ctx.approvals,
-    admin: settings.adminPanel ? { settingsPath: settings.path, appRoot: connectorAppRoot(), version: VERSION, home: () => (ctx.home ?? `/home/${cfg.username}`).replace(/\/+$/, ""), deny: cfg.fileDenyPatterns, catalog } : undefined,
+    admin: settings.adminPanel ? { settingsPath: settings.path, appRoot: connectorAppRoot(), version: VERSION, home: () => (ctx.home ?? `/home/${cfg.username}`).replace(/\/+$/, ""), deny: cfg.fileDenyPatterns, catalog, historyFile: join(dirname(settings.remote.statePath), "history.log") } : undefined,
   });
   if (settings.adminPanel) say(`management panel: ${settings.remote.publicUrl}/admin (owner password)`);
   detected = await detect(ctx);

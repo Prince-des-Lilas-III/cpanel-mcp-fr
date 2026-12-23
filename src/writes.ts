@@ -35,6 +35,8 @@ export interface WritePreview {
   undo?: string;
   /** What it touches, for the connector's protection */
   target?: ConnectorTarget;
+  /** Why this action is always asked, even when simple actions run without asking (it opens access) */
+  alwaysAsk?: string;
 }
 
 export interface WriteToolDef {
@@ -45,6 +47,8 @@ export interface WriteToolDef {
   /** Read tool that must be available on the account for this one to be offered */
   requires: string;
   preview: (ctx: Context, args: any) => Promise<WritePreview>;
+  /** Simple action (level 1: one call, no secret, easy to undo): may run without asking when the user chose so */
+  simple?: boolean;
   run: (ctx: Context, args: any) => Promise<unknown>;
 }
 
@@ -55,7 +59,12 @@ export function writeEnabled(ctx: Context): boolean {
 const SECRET_KEY = /pass|secret|token|key|auth/i;
 export function maskArgs(args: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(args ?? {})) out[k] = SECRET_KEY.test(k) ? "[masked]" : v;
+  for (const [k, v] of Object.entries(args ?? {})) {
+    if (SECRET_KEY.test(k)) out[k] = "[masked]";
+    // Long texts (file contents…) are not copied whole into the history: start and size only.
+    else if (typeof v === "string" && v.length > 120) out[k] = `${v.slice(0, 80)}… [${Buffer.byteLength(v)} bytes]`;
+    else out[k] = v;
+  }
   return out;
 }
 
@@ -94,7 +103,7 @@ const callerOf = (extra: any) => String(extra?.authInfo?.clientId ?? "local");
 
 export function registerWriteTools(server: McpServer, ctx: Context, tools: WriteToolDef[], history: ChangeHistory): string[] {
   const names: string[] = [];
-  const who = (id: string) => (id === "local" ? "local" : ctx.clientName?.(id) ?? id);
+  const who = (id: string) => (ctx.connection?.id === id ? ctx.connection.name : id === "local" ? "local" : ctx.clientName?.(id) ?? id);
   for (const t of tools) {
     names.push(t.name);
     server.registerTool(
@@ -102,13 +111,20 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
       {
         title: t.title,
         description: `${t.description}. Changes the account: the user approves each action${ctx.remoteMode ? " on a page of the connector (give them approval_url, then call again with approval_id only)" : " in a confirmation window"}`,
-        inputSchema: { ...t.input, ...(ctx.remoteMode ? { approval_id: z.string().max(100).optional().describe("Run the action the user just approved (other arguments are ignored)") } : {}) },
+        inputSchema: {
+          ...t.input,
+          reason: z.string().trim().min(5).max(300).optional().describe("Why you do this, in a short sentence for the user (required for a new action; shown on the approval page and kept in the change history)"),
+          ...(ctx.remoteMode ? { approval_id: z.string().max(100).optional().describe("Run the action the user just approved (other arguments are ignored)") } : {}),
+        },
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       },
       async (rawArgs: any, extra: any) => {
         const client = callerOf(extra);
         let args: any = { ...(rawArgs ?? {}) };
         delete args.approval_id;
+        let reason = String(args.reason ?? "").trim();
+        delete args.reason;
+        let target: string[] = [];
         let preview: WritePreview;
         let how: string;
         try {
@@ -120,30 +136,38 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
             if (a.type !== "write" || a.tool !== t.name) return text(`This approval is for ${a.tool ?? "another action"}, not ${t.name}.`, true);
             args = a.args ?? {};
             preview = { summary: a.command, details: a.notes, undo: a.undo };
+            reason = a.reason;
+            target = a.cwd ? a.cwd.split("\n").filter(Boolean) : [];
             how = "approved on the connector's page";
           } else {
+            if (reason.length < 5) return text("Give a reason: one short sentence saying why you make this change. It is shown to the user and kept in the change history.", true);
             preview = await t.preview(ctx, args);
+            target = preview.target?.paths ?? preview.target?.domains ?? [];
             const outside = outsideTargets(ctx, preview.target);
             if (outside.length) {
-              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "refused", why: "outside the workspace", client: who(client) });
+              history.add({ tool: t.name, summary: preview.summary, target, reason, args: maskArgs(args), outcome: "refused", why: "outside the workspace", client: who(client) });
               return text(`Refused: outside your workspace (${workspaceOf(ctx)}): ${outside.join(", ")}.`, true);
             }
             const conflicts = preview.target ? await connectorConflicts(ctx, preview.target) : [];
             if (conflicts.length && ctx.settings?.connectorProtection.ask === false) {
-              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "refused", why: "touches the connector (ask = false)", client: who(client) });
+              history.add({ tool: t.name, summary: preview.summary, target, reason, args: maskArgs(args), outcome: "refused", why: "touches the connector (ask = false)", client: who(client) });
               return text(`Refused: this action concerns the connector itself (${conflicts.join("; ")}), and connector_protection.ask = false.`, true);
             }
-            if (ctx.remoteMode) {
+            // Simple action, and the user chose not to be asked for those: done at once (never when it touches the
+            // connector). Every guard above (working folder, blocked paths, no overwrite) has already run.
+            if (t.simple && !conflicts.length && !preview.alwaysAsk && ctx.settings?.write?.approval === "connector_only") {
+              how = "without asking (simple action; setting: ask only for the connector)";
+            } else if (ctx.remoteMode) {
               const store = ctx.approvals;
               if (!store) return text("Approvals are not available.", true);
               const ap = store.createApproval({
                 type: "write", tool: t.name, args, undo: preview.undo,
                 clientId: client, clientName: ctx.clientName?.(client) ?? client,
-                command: preview.summary, cwd: "", reason: t.title,
+                command: preview.summary, cwd: target.join("\n"), reason,
                 kind: conflicts.length ? "connector" : "write",
-                notes: [...(preview.details ?? []), ...conflicts.map((c) => `Connecteur : ${c}`)],
+                notes: [...(preview.details ?? []), ...conflicts.map((c) => `Connecteur : ${c}`), ...(preview.alwaysAsk && ctx.settings?.write?.approval === "connector_only" ? [`Demandé même sans demande pour les actions simples : ${preview.alwaysAsk}`] : [])],
               });
-              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "asked", client: who(client) });
+              history.add({ tool: t.name, summary: preview.summary, target, reason, args: maskArgs(args), outcome: "asked", client: who(client) });
               return text(JSON.stringify({
                 status: "approval_required",
                 approval_url: store.approvalUrl(ap.id),
@@ -154,7 +178,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
                 expires_in_minutes: 10,
                 next: "Give approval_url to the user: they check the action and approve it with the owner password. When they say it is done, call this tool again with approval_id only. Do not open the link yourself.",
               }, null, 2));
-            }
+            } else {
             // local mode: confirmation window of the client
             if (!server.server.getClientCapabilities()?.elicitation) {
               return text("Refused: your client cannot show a confirmation window, so this action cannot be approved.", true);
@@ -167,21 +191,22 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
               requestedSchema: { type: "object", properties: { allow: { type: "boolean", title: "Autoriser cette action", default: false } }, required: ["allow"] },
             });
             if (r.action !== "accept" || r.content?.allow !== true) {
-              history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "refused", client: who(client) });
+              history.add({ tool: t.name, summary: preview.summary, target, reason, args: maskArgs(args), outcome: "refused", client: who(client) });
               return text("Refused by the user: nothing was changed.", true);
             }
             how = "approved in the confirmation window";
+            }
           }
         } catch (e) {
           return text(e instanceof CpanelError ? e.message : `Unexpected error: ${(e as Error).message}`, true);
         }
         try {
           const result = await t.run(ctx, args);
-          history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "done", how, undo: preview.undo, client: who(client) });
+          history.add({ tool: t.name, summary: preview.summary, target, reason, args: maskArgs(args), outcome: "done", how, undo: preview.undo, client: who(client) });
           return text(JSON.stringify({ done: preview.summary, approval: how, undo: preview.undo, result }, null, 2));
         } catch (e) {
           const msg = e instanceof CpanelError ? e.message : `Unexpected error: ${(e as Error).message}`;
-          history.add({ tool: t.name, summary: preview.summary, args: maskArgs(args), outcome: "failed", error: msg, how, client: who(client) });
+          history.add({ tool: t.name, summary: preview.summary, target, reason, args: maskArgs(args), outcome: "failed", error: msg, how, client: who(client) });
           return text(msg, true);
         }
       }
@@ -271,6 +296,7 @@ const EMAIL = z.string().trim().max(254).regex(/^$|^[^\s@,;]+@[^\s@,;]+\.[^\s@,;
 export const WRITE_TOOLS: WriteToolDef[] = [
   {
     name: "cron_email_set",
+    simple: true,
     title: "Change the address receiving cron output",
     description: "Sets the email address that receives the output of the scheduled tasks; empty = nobody",
     input: { email: EMAIL.describe("Address, or empty to send to nobody") },
@@ -311,12 +337,19 @@ async function folderExists(ctx: Context, abs: string): Promise<boolean> {
 const NAME = z.string().trim().min(1).max(255).refine((n) => !/[\/\0]/.test(n) && n !== "." && n !== "..", "a name, without / ");
 const modeOf = (info: any) => String(info?.nicemode ?? info?.mode ?? "").replace(/^0*(?=\d{3})/, "") || "?";
 
+/** Indexing of a folder as cPanel gives it: a plain string ("disabled") on some servers, an object or a list on others. */
+export function indexingOf(d: any): string {
+  const v = typeof d === "string" ? d : Array.isArray(d) ? (d[0]?.type ?? d[0]?.state ?? d[0]) : (d?.type ?? d?.state);
+  return typeof v === "string" && /^(inherit|standard|fancy|disabled)$/.test(v) ? v : "inherit";
+}
+
 /** Is a UAPI function missing on this server (old cPanel)? */
 export const missingFunction = (e: unknown) => e instanceof CpanelError && /Unknown (app|function)|Failed to load|not (a )?valid function|unknown method|could not find the function|impossible de trouver la fonction|n.a pas pu trouver la fonction/i.test(e.message);
 
 WRITE_TOOLS.push(
   {
     name: "files_folder_create",
+    simple: true,
     title: "Create a folder",
     description: "Creates a folder (its parent must exist); refused if something already has that name",
     input: { path: z.string().min(1).max(1000).describe("Folder to create, relative to your workspace (see workspace_info_get)") },
@@ -337,6 +370,7 @@ WRITE_TOOLS.push(
   },
   {
     name: "files_create",
+    simple: true,
     title: "Create a text file",
     description: "Creates a new text file with the given content (64 KB at most); never overwrites an existing file",
     input: {
@@ -369,6 +403,7 @@ WRITE_TOOLS.push(
   },
   {
     name: "files_rename",
+    simple: true,
     title: "Rename a file or folder",
     description: "Renames a file or folder in the same folder; refused if the new name is taken",
     input: {
@@ -397,6 +432,7 @@ WRITE_TOOLS.push(
   },
   {
     name: "files_trash_restore",
+    simple: true,
     title: "Restore a file from the trash",
     description: "Puts a file or folder of the File Manager trash back where it was (see files_trash_list); refused if something is there now",
     input: { path: z.string().min(1).max(1000).describe("Original path of the trashed file (original_path in files_trash_list), relative to your workspace") },
@@ -415,6 +451,7 @@ WRITE_TOOLS.push(
   },
   {
     name: "files_indexes_set",
+    simple: true,
     title: "Change the directory listing of a folder",
     description: "Whether visitors see the list of files of a folder without an index page: inherit (as the parent), standard, fancy (with sizes and dates), disabled",
     input: {
@@ -424,24 +461,25 @@ WRITE_TOOLS.push(
     requires: "files_indexes_get",
     async preview(ctx, { dir, indexing }) {
       const abs = resolvePath(ctx, dir);
-      const d = (await ctx.client.uapi("DirectoryIndexes", "get_indexing", { dir: abs })).data;
-      const before = String((Array.isArray(d) ? d[0] : d)?.type ?? (Array.isArray(d) ? d[0] : d)?.state ?? "inherit");
+      const before = indexingOf((await ctx.client.uapi("DirectoryIndexes", "get_indexing", { dir: abs })).data);
       const show = (t: string) => ({ inherit: "comme le dossier parent", standard: "liste simple", fancy: "liste détaillée", disabled: "aucune liste" } as Record<string, string>)[t] ?? t;
       return {
         summary: `Liste des fichiers de ${abs} : ${show(indexing)}`,
         details: [`Avant : ${show(before)}`, `Après : ${show(indexing)}`, ...(indexing === "standard" || indexing === "fancy" ? ["Les visiteurs verront la liste des fichiers de ce dossier s'il n'a pas de page d'accueil."] : [])],
         undo: `files_indexes_set avec dir = "${abs}" et indexing = "${before}"`,
         target: { paths: [abs] },
+        ...(indexing === "standard" || indexing === "fancy" ? { alwaysAsk: "montre la liste des fichiers de ce dossier à tous les visiteurs" } : {}),
       };
     },
     async run(ctx, { dir, indexing }) {
       const abs = resolvePath(ctx, dir);
       await ctx.client.uapi("DirectoryIndexes", "set_indexing", { dir: abs, type: indexing });
-      return { dir: abs, indexing: (await ctx.client.uapi("DirectoryIndexes", "get_indexing", { dir: abs })).data };
+      return { dir: abs, indexing: indexingOf((await ctx.client.uapi("DirectoryIndexes", "get_indexing", { dir: abs })).data) };
     },
   },
   {
     name: "files_permissions_set",
+    simple: true,
     title: "Change the permissions of a file or folder",
     description: "Sets the permissions (e.g. 644 for a file, 755 for a folder); writable by everyone (777, 666…) and special bits are refused",
     input: {
@@ -459,7 +497,12 @@ WRITE_TOOLS.push(
       const notes: string[] = [];
       if (isDir && (parseInt(mode, 8) & 0o100) === 0) notes.push("Sans x pour le propriétaire, le site ne pourra plus entrer dans ce dossier.");
       if (!isDir && (parseInt(mode, 8) & 0o400) === 0) notes.push("Sans lecture pour le propriétaire, le site ne pourra plus lire ce fichier.");
-      return { summary: `Droits de ${abs} : ${mode}`, details: [`Avant : ${before}`, `Après : ${mode}`, ...notes], undo: `files_permissions_set avec path = "${abs}" et mode = "${before}"`, target: { paths: [abs] } };
+      // Bits given to the group or to others that they did not have: access is opened, always asked.
+      const opened = /^[0-7]{3}$/.test(before) ? parseInt(mode, 8) & 0o077 & ~parseInt(before, 8) : parseInt(mode, 8) & 0o077;
+      return {
+        summary: `Droits de ${abs} : ${mode}`, details: [`Avant : ${before}`, `Après : ${mode}`, ...notes], undo: `files_permissions_set avec path = "${abs}" et mode = "${before}"`, target: { paths: [abs] },
+        ...(opened ? { alwaysAsk: "donne au groupe ou aux autres utilisateurs du serveur un accès qu'ils n'avaient pas" } : {}),
+      };
     },
     async run(ctx, { path, mode }) {
       const abs = resolvePath(ctx, path);

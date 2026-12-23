@@ -850,6 +850,10 @@ Les outils qui modifient le compte ne sont proposés qu'avec `"write": { "enable
 
 Une action qui touche le connecteur lui-même le signale dans la même confirmation (et reste refusée avec `connector_protection.ask = false`). Chaque action — demandée, autorisée, refusée, faite ou échouée — est notée dans `history.log` (droits 600, sans mot de passe ni jeton) ; `history_changes_list` l'affiche.
 
+**Raison et historique.** Chaque modification exige une raison (`reason`) donnée par l'IA, en une phrase. L'historique (`history_changes_list`, et la page **Historique** du panneau) garde la date et l'heure, la connexion, l'action, la cible, la raison et le résultat — jamais de mot de passe ni de jeton ; les longs textes (contenu de fichier) sont raccourcis.
+
+**Modifications simples sans demande (à activer).** Dans Réglages › Règles, ou dans l'espace de travail d'une IA, « Modifications simples » peut passer à *sans demande, sauf si elles touchent le connecteur ou ouvrent un accès*. Les outils du niveau 1 (fichiers, adresse des tâches planifiées) se font alors tout de suite et vont dans l'historique. Restent toujours demandés : ce qui touche le connecteur, les actions qui ouvrent un accès (droits donnés au groupe ou aux autres, liste des fichiers montrée aux visiteurs), le terminal, et tous les outils des niveaux suivants (mots de passe, DNS, suppressions…). Les garde-fous restent (dossier de travail, chemins bloqués, jamais d'écrasement, pas d'écriture pour tous). Risque : un texte piégé lu par l'IA pourrait lui faire modifier des fichiers de son dossier de travail — préfère un dossier de travail restreint.
+
 Premier outil : `cron_email_set`. Depuis la 0.31.0, les outils de fichiers du niveau 1 : `files_folder_create`, `files_create`, `files_rename`, `files_trash_restore`, `files_indexes_set`, `files_permissions_set` — les chemins partent du dossier de travail de l'assistant, rien n'est jamais écrasé, l'écriture pour tous est refusée. Les autres arrivent par petits groupes, dans l'ordre du document de planification.
 
 Socle commun des prochains outils (0.28.0) :

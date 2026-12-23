@@ -1,11 +1,12 @@
 name: Wiki
 
-# Copies README.md and docs/ to the GitHub wiki. The wiki is a copy: edit docs/, not the wiki pages.
+# Copies README.md, CHANGELOG.md and docs/ to the GitHub wiki. The wiki is a copy: edit docs/, not the wiki pages.
 on:
   push:
     branches: [main]
     paths:
       - README.md
+      - CHANGELOG.md
       - "docs/**"
       - .github/scripts/build-wiki.mjs
       - .github/workflows/wiki.yml

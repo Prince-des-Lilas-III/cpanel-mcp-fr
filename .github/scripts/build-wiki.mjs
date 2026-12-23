@@ -1,4 +1,4 @@
-// Builds the GitHub wiki pages from README.md and docs/ (used by .github/workflows/wiki.yml).
+// Builds the GitHub wiki pages from README.md, CHANGELOG.md and docs/ (used by .github/workflows/wiki.yml).
 // Usage: node .github/scripts/build-wiki.mjs <output folder>
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -50,6 +50,9 @@ for (const [lang, { title, home, pages: list }] of Object.entries(languages)) {
   }
   menu.push(lines.join("\n"));
 }
+
+pages.set("CHANGELOG.md", "Changelog");
+menu.push("- [Changelog](Changelog)");
 
 mkdirSync(out, { recursive: true });
 for (const [source, page] of pages) {

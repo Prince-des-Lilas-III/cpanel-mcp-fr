@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.32.1 — 2026-12-23
+
+### Fixed
+- `files_indexes_set`: going back to "inherit" from "disabled" is always asked, even with simple changes without asking, as it may show the file list to visitors when the parent folder does (found during the real-server test of level 1, group 1).
+
 ## 0.32.0 — 2026-12-23
 
 ### Added

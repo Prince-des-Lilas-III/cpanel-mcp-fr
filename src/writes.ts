@@ -468,7 +468,11 @@ WRITE_TOOLS.push(
         details: [`Avant : ${show(before)}`, `Après : ${show(indexing)}`, ...(indexing === "standard" || indexing === "fancy" ? ["Les visiteurs verront la liste des fichiers de ce dossier s'il n'a pas de page d'accueil."] : [])],
         undo: `files_indexes_set avec dir = "${abs}" et indexing = "${before}"`,
         target: { paths: [abs] },
-        ...(indexing === "standard" || indexing === "fancy" ? { alwaysAsk: "montre la liste des fichiers de ce dossier à tous les visiteurs" } : {}),
+        ...(indexing === "standard" || indexing === "fancy"
+          ? { alwaysAsk: "montre la liste des fichiers de ce dossier à tous les visiteurs" }
+          : indexing === "inherit" && before === "disabled"
+            ? { alwaysAsk: "peut montrer la liste des fichiers aux visiteurs si le dossier parent la montre" }
+            : {}),
       };
     },
     async run(ctx, { dir, indexing }) {

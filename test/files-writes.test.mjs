@@ -256,6 +256,10 @@ test("simple changes without asking when chosen, except connector and opening ac
   assert.equal(c.asked.length, 1);
   await c.call("files_indexes_set", { dir: "public_html", indexing: "fancy" });
   assert.equal(c.asked.length, 2);
+  // back to "as the parent" after "disabled": may open access, asked
+  c.fake.indexing.set("/home/demo/public_html", "disabled");
+  await c.call("files_indexes_set", { dir: "public_html", indexing: "inherit" });
+  assert.equal(c.asked.length, 3);
   // per connection: the general setting can be overridden
   const strict = await connect({ raw: { write: { enabled: true, approval: "connector_only" }, connections: { c1: { write_approval: "always" } } }, clientId: "c1" });
   await strict.call("files_folder_create", { path: "public_html/test-t" });

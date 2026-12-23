@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRemoteApp, RemoteState, hashPassword } from "../dist/remote.js";
-import { Updater } from "../dist/admin.js";
+import { Updater, updatePolicy } from "../dist/admin.js";
 
 const PW = "motdepasse-proprietaire-1";
 
@@ -18,7 +18,7 @@ async function start(extraSettings = {}, adminExtra = () => ({})) {
   const s = createServer(); await new Promise((r) => s.listen(0, "127.0.0.1", r)); const port = s.address().port; s.close();
   const rs = { publicUrl: `http://localhost:${port}`, passwordHash: hashPassword(PW), allowedRedirects: ["claude"], accessTokenSeconds: 3600, refreshTokenSeconds: 86400, allowedIps: [], trustProxy: 0, port, listenHost: "127.0.0.1", statePath: join(dir, "state.json") };
   let restarts = 0;
-  const { app } = createRemoteApp({ rs, state: new RemoteState(rs.statePath), makeServer: async () => ({}), admin: { settingsPath, appRoot: dir, version: "9.9.9", restart: () => restarts++, ...adminExtra(dir) } });
+  const { app } = createRemoteApp({ rs, state: new RemoteState(rs.statePath), makeServer: async () => ({}), admin: { settingsPath, appRoot: dir, version: "9.9.9", restart: () => restarts++, backgroundChecks: false, ...adminExtra(dir) } });
   const http = createServer(app); await new Promise((r) => http.listen(port, "127.0.0.1", r));
   const base = `http://localhost:${port}`;
   let cookie = "";
@@ -310,4 +310,50 @@ test("history page: date and time, connection, action, target, reason, outcome; 
     assert.ok(!f.text.includes("ranger"));
     assert.match(f.text, /test-mcp/);
   } finally { await a.close(); }
+});
+
+test("automatic update: off by default, waits for the delay, never retries a failed version, nothing changed by hand", async () => {
+  assert.deepEqual(updatePolicy({}), { auto: false, delayHours: 24 });
+  assert.deepEqual(updatePolicy({ updates: { auto: true, delay_hours: 6 } }), { auto: true, delayHours: 6 });
+  assert.deepEqual(updatePolicy({ updates: { auto: "yes", delay_hours: 5 } }), { auto: false, delayHours: 24 }, "only true turns it on; unknown delay = 1 day");
+  const r = repos();
+  const u = new Updater(r.app, r.stateDir, () => {});
+  const c = await u.check();
+  assert.ok(c.target_time > 0, "date of the newest commit kept");
+  assert.equal(u.autoTarget({ auto: false, delayHours: 0 }), undefined, "off");
+  assert.equal(u.autoTarget({ auto: true, delayHours: 24 }), undefined, "published just now: waits");
+  assert.equal(u.autoAt({ auto: true, delayHours: 24 }), c.target_time * 1000 + 24 * 3600_000);
+  assert.equal(u.autoTarget({ auto: true, delayHours: 24 }, Date.now() + 25 * 3600_000), c.target);
+  assert.equal(u.autoTarget({ auto: true, delayHours: 0 }), c.target);
+  writeFileSync(u.jobPath, JSON.stringify({ state: "failed", from: c.head, to: c.target, started: "x", steps: [] }));
+  assert.equal(u.autoTarget({ auto: true, delayHours: 0 }), undefined, "a version that failed is not retried automatically");
+  writeFileSync(u.jobPath, JSON.stringify({ state: "done", from: "a", to: "b", started: "x", steps: [] }));
+  writeFileSync(join(r.app, "CHANGELOG.md"), "changed by hand\n");
+  await u.check();
+  assert.equal(u.autoTarget({ auto: true, delayHours: 0 }), undefined, "files changed by hand: never automatic");
+});
+
+test("update page: a reload checks for updates; the automatic install starts from the panel and says so", async () => {
+  const r = repos();
+  const a = await start({}, () => ({ appRoot: r.app }));
+  await a.login();
+  let page = await a.req("/admin/update");
+  assert.match(page.text, /1 changement\(s\) disponible\(s\)/, "found without clicking the button");
+  assert.match(page.text, /tous les jours, et à chaque ouverture ou rechargement/);
+  assert.match(page.text, /name="auto"(?! checked)/, "automatic install off by default");
+  const saved = await a.req("/admin/update/auto", { method: "POST", body: { csrf: a.csrf(page.text), auto: "on", delay_hours: "0" } });
+  assert.match(saved.text, /Installation automatique activée, délai : 0 h/);
+  assert.deepEqual(JSON.parse(readFileSync(a.settingsPath, "utf8")).updates, { auto: true, delay_hours: 0 });
+  page = await a.req("/admin/update");
+  const job = () => JSON.parse(readFileSync(join(a.dir, "update-job.json"), "utf8"));
+  for (let i = 0; i < 100 && job().state === "running"; i++) await new Promise((x) => setTimeout(x, 200));
+  assert.equal(job().state, "done", JSON.stringify(job().steps));
+  assert.equal(job().auto, true);
+  assert.equal(a.restarts(), 1);
+  page = await a.req("/admin/update");
+  assert.match(page.text, /Mise à jour installée \(automatique\)/);
+  const off = await a.req("/admin/update/auto", { method: "POST", body: { csrf: a.csrf(page.text), delay_hours: "999" } });
+  assert.match(off.text, /Installation automatique désactivée/);
+  assert.deepEqual(JSON.parse(readFileSync(a.settingsPath, "utf8")).updates, { auto: false, delay_hours: 24 });
+  await a.close();
 });

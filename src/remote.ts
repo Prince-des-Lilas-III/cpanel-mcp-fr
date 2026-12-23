@@ -690,7 +690,7 @@ export interface RemoteAppOptions {
   /** Approval requests (terminal and write tools); defaults to the terminal's */
   approvals?: TerminalService;
   /** Management panel at /admin (settings admin_panel) */
-  admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void; home?: () => string; deny?: string[]; catalog?: () => import("./rights.js").CatalogEntry[]; historyFile?: string };
+  admin?: { settingsPath: string; appRoot: string; version: string; restart?: () => void; home?: () => string; deny?: string[]; catalog?: () => import("./rights.js").CatalogEntry[]; historyFile?: string; backgroundChecks?: boolean };
 }
 
 export function createRemoteApp({ rs, state, makeServer, terminal, approvals = terminal, admin }: RemoteAppOptions) {
@@ -727,6 +727,9 @@ export function createRemoteApp({ rs, state, makeServer, terminal, approvals = t
     log(`refused ${req.method} ${req.path} from ${req.ip} (not in allowed_ips)`);
     res.status(403).json({ error: "access_denied", error_description: "Address not allowed" });
   };
+  // Daily update check, woken by any request (set once the panel is mounted below).
+  let wakeUpdates = () => {};
+  app.use((_req, _res, next) => { try { wakeUpdates(); } catch { /* never blocks a request */ } next(); });
   app.use(["/token", "/register", "/mcp"], ipGate);
 
   // Our own authorization server metadata, to announce `iss` in authorization responses (RFC 9207):
@@ -777,7 +780,7 @@ export function createRemoteApp({ rs, state, makeServer, terminal, approvals = t
   });
 
   if (admin) {
-    mountAdmin(app, {
+    ({ wake: wakeUpdates } = mountAdmin(app, {
       ...admin,
       stateDir: dirname(rs.statePath),
       secure: base.protocol === "https:",
@@ -788,7 +791,7 @@ export function createRemoteApp({ rs, state, makeServer, terminal, approvals = t
       revokeKey: (name) => state.revokeKey(name),
       terminal,
       clientName: (id) => state.clientName(id),
-    });
+    }));
   }
 
   // Terminal approvals: a page the user opens from the link given by the AI, protected by the owner password.

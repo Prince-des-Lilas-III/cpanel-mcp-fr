@@ -12,6 +12,23 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Added
 - The GitHub wiki is a copy of `README.md` and `docs/`, updated at each change on `main` (`.github/workflows/wiki.yml`). Edit `docs/`, not the wiki.
 
+## 0.35.0 — 2026-12-23
+
+Updates of the connector: daily check, check on each reload of the update page, and an optional automatic install.
+
+### Added
+- **Daily check for updates**: the connector runs the same check as the "Rechercher les mises à jour" button (`git fetch`, commits and CHANGELOG of the waiting version, files changed by hand) when the last check is more than 24 hours old. It is woken by an hourly timer while the process runs, one minute after start, and by any request to the connector (MCP, sign-in, panel), through a middleware placed before every route, because Passenger stops an idle application. The check runs in the background and never delays a request; only one check runs at a time, and none while an update is being installed.
+- **Check on each opening or reload of the update page** (`GET /admin/update`), at most every 30 seconds (the page reloads itself every 3 seconds during an install: those reloads do not check).
+- **Automatic install (off by default)**, in a new "Réglages des mises à jour" card of the update page (`POST /admin/update/auto`, owner session and anti-forgery token required): a switch, and a delay after a version is published (none, 6 hours, 1 day, 3 days, 7 days; default 1 day, any other value becomes 1 day). Saved in the settings file as `"updates": { "auto": true|false, "delay_hours": n }` (safe write, mode 600); the AI cannot change it (the settings file is protected).
+- When it is on, the waiting version is installed by the same steps as the button (exact version, put back the lock file, fast-forward only, npm install, build, start check, restart, back to the previous version on failure) only if: a version is waiting, no file was changed by hand, no update is running, the delay since the date of its newest commit has passed, and that same version did not fail before (a failed version is never retried automatically; the owner can still install it). The check of the page or of the timer starts it.
+- The page shows when the automatic install will happen ("Installation automatique prévue le …", Paris time, or "au prochain passage"), and an install started automatically is marked "(automatique)" (`auto: true` in `update-job.json`).
+- A warning on the page: with the automatic install, code published on the GitHub repository is installed without being read by the owner, and that code has access to the hosting account; the delay leaves time to read the changes and turn it off.
+- `UpdateCheck.target_time`: date of the newest available commit (`git log -1 --format=%ct @{u}`).
+- Exports for tests: `updatePolicy`, `UPDATE_DELAYS`, `CHECK_EVERY_MS`, `PAGE_CHECK_MS`, `Updater.autoTarget`, `Updater.autoAt`; `mountAdmin` returns `{ wake }`; admin option `backgroundChecks` (default on; off in tests).
+
+### Tests
+- `test/admin.test.mjs`, 2 new tests with real git repositories: policy defaults and invalid values; date of the newest commit kept; off → nothing; delay not passed → nothing, and the expected time; delay passed → the version; a version that failed is not retried; files changed by hand → never automatic. Update page: a plain reload finds the waiting version without the button; the switch is off by default; turning it on (delay 0) saves `updates` and the next reload installs the version automatically, restarts once and shows "(automatique)"; turning it off with an unknown delay saves `auto: false, delay_hours: 24`. 142 tests.
+
 ## 0.34.1 — 2026-12-23
 
 Fix found during the real-server check of the Apache tools.

@@ -42,6 +42,8 @@ export interface AdminOptions {
   catalog?: () => CatalogEntry[];
   /** Change history of the write tools (history.log) */
   historyFile?: string;
+  /** Daily check timers (default on; off in tests) */
+  backgroundChecks?: boolean;
 }
 
 // ---------------------------------------------------------------- rights by branch (switches, no script)
@@ -168,6 +170,8 @@ interface UpdateCheck {
   commits: string[];
   changelog: string[];
   dirty: string[];
+  /** Date of the newest commit available (seconds), for the delay before an automatic install */
+  target_time?: number;
   error?: string;
 }
 interface UpdateJob {
@@ -179,7 +183,22 @@ interface UpdateJob {
   steps: { step: string; ok: boolean; output: string }[];
   /** Step running now (shown in the progress bar) */
   current?: string;
+  /** Started by the automatic update, not by the owner */
+  auto?: boolean;
 }
+
+/** Owner's choice for updates ("updates" in the settings file). Automatic install is off by default. */
+export interface UpdatePolicy { auto: boolean; delayHours: number }
+export const UPDATE_DELAYS = [0, 6, 24, 72, 168];
+export function updatePolicy(raw: any): UpdatePolicy {
+  const u = raw?.updates ?? {};
+  const d = Number(u.delay_hours);
+  return { auto: u.auto === true, delayHours: UPDATE_DELAYS.includes(d) ? d : 24 };
+}
+/** Daily check: a check older than this is done again (in the background, at the next request or hourly tick). */
+export const CHECK_EVERY_MS = 24 * 3600_000;
+/** A reload of the update page checks again if the last check is older than this. */
+export const PAGE_CHECK_MS = 30_000;
 
 /** Steps of an update, with their share of the progress bar (npm install is the long one) and their French name. */
 export const UPDATE_STEPS: { step: string; weight: number; label: string }[] = [
@@ -271,6 +290,8 @@ export class Updater {
     const up = await g("rev-parse", "@{u}");
     if (up.code !== 0) { const r = { ...base, error: "This copy has no upstream branch (git clone of the official repository expected)." }; this.write(this.checkPath, r); return r; }
     base.target = up.out.trim();
+    const t = Number((await g("log", "-1", "--format=%ct", "@{u}")).out.trim());
+    if (t > 0) base.target_time = t;
     base.commits = (await g("log", "--format=%h %ad %s", "--date=short", "-n", "50", "HEAD..@{u}")).out.trim().split("\n").filter(Boolean);
     base.changelog = (await g("diff", "HEAD..@{u}", "--", "CHANGELOG.md")).out
       .split("\n").filter((l) => l.startsWith("+") && !l.startsWith("+++")).map((l) => l.slice(1)).slice(0, 120);
@@ -282,17 +303,36 @@ export class Updater {
   }
 
   /** Installs the version shown by the last check, exactly. Returns an error message, or undefined once started. */
-  apply(target: string): string | undefined {
+  apply(target: string, auto = false): string | undefined {
     const c = this.lastCheck();
     if (!c || c.error || !c.target) return "Check for updates first.";
     if (target !== c.target) return "The version to install is not the one shown: check again.";
     if (c.head === c.target) return "Already up to date.";
     if (c.dirty.length) return "Files of the connector were changed by hand: update refused (see the list).";
     if (this.job()?.state === "running") return "An update is already running.";
-    const job: UpdateJob = { state: "running", from: c.head, to: c.target, started: new Date().toISOString(), steps: [] };
+    const job: UpdateJob = { state: "running", from: c.head, to: c.target, started: new Date().toISOString(), steps: [], ...(auto ? { auto: true } : {}) };
     this.write(this.jobPath, job);
     void this.runJob(job);
     return undefined;
+  }
+
+  /** Version the automatic update may install now: turned on, a version waiting, nothing changed by hand, delay passed. */
+  autoTarget(p: UpdatePolicy, now = Date.now()): string | undefined {
+    if (!p.auto) return undefined;
+    const c = this.lastCheck();
+    if (!c || c.error || !c.target || c.head === c.target || c.dirty.length) return undefined;
+    if (this.job()?.state === "running") return undefined;
+    // The same version failed before: not retried automatically (the owner can still install it).
+    const j = this.job();
+    if (j?.state === "failed" && j.to === c.target) return undefined;
+    if (!c.target_time || now - c.target_time * 1000 < p.delayHours * 3600_000) return undefined;
+    return c.target;
+  }
+  /** When the waiting version may be installed automatically (ms), or undefined. */
+  autoAt(p: UpdatePolicy): number | undefined {
+    const c = this.lastCheck();
+    if (!p.auto || !c?.target_time || c.head === c.target || c.dirty.length || c.error) return undefined;
+    return c.target_time * 1000 + p.delayHours * 3600_000;
   }
 
   private async runJob(job: UpdateJob) {
@@ -538,6 +578,31 @@ export function mountAdmin(app: Express, o: AdminOptions) {
       writeFileSync(join(o.appRoot, "tmp", "restart.txt"), new Date().toISOString());
     });
   const updater = new Updater(o.appRoot, o.stateDir, restart);
+  const policy = () => updatePolicy(readRaw(o.settingsPath));
+  const stale = (ms: number) => { const c = updater.lastCheck(); return !c || !(Date.now() - Date.parse(c.checked_at) < ms); };
+  // One check at a time; then the automatic install if the owner turned it on and the delay has passed.
+  let checking: Promise<void> | undefined;
+  const checkNow = (force: boolean): Promise<void> => {
+    if (!updater.isGit() || updater.job()?.state === "running") return Promise.resolve();
+    if (checking) return checking;
+    checking = (async () => {
+      try {
+        if (force) await updater.check();
+        const t = updater.autoTarget(policy());
+        if (t) updater.apply(t, true);
+      } catch { /* shown at the next check */ } finally { checking = undefined; }
+    })();
+    return checking;
+  };
+  // Every day: hourly tick while the process lives, and at any request of the panel (Passenger stops an idle app).
+  if (o.backgroundChecks !== false) {
+    const tick = setInterval(() => { void checkNow(stale(CHECK_EVERY_MS)); }, 3600_000);
+    tick.unref?.();
+    setTimeout(() => { void checkNow(stale(CHECK_EVERY_MS)); }, 60_000).unref?.();
+  }
+  // Any request (panel, MCP, sign-in) wakes the daily check in the background, without making it wait:
+  // remote.ts calls this from a middleware placed before every route.
+  const wake = () => { if (o.backgroundChecks !== false && !checking && stale(CHECK_EVERY_MS)) void checkNow(true); };
   const form = express.urlencoded({ extended: false, limit: "16kb" });
   const cookieFlags = `Path=/admin; HttpOnly; SameSite=Lax${o.secure ? "; Secure" : ""}`;
 
@@ -564,7 +629,7 @@ ${credentials(username)}
   const guard = (req: Request, res: Response, post = false): string | undefined => {
     const nonce = cookiesOf(req, COOKIE).map((v) => sessions.check(v)).find(Boolean);
     // After signing in, back to this page (for a form sent too late: to the page it came from).
-    const back = post ? safeNext(req.path.replace(/\/(check|apply|revoke|restart)$/, "")) : safeNext(req.originalUrl);
+    const back = post ? safeNext(req.path.replace(/\/(check|apply|revoke|restart|auto)$/, "")) : safeNext(req.originalUrl);
     if (!nonce) { send(res, post ? 403 : 200, loginPage(post ? "Session expirée : reconnecte-toi." : undefined, "", back)); return undefined; }
     const csrf = sessions.csrf(nonce);
     // Each page shown pushes the end of the session back 30 minutes (it ends after 30 minutes without use).
@@ -846,7 +911,7 @@ ${rightsBlock({
   });
 
   // --- update
-  const updatePage = (csrf: string, error?: string) => {
+  const updatePage = (csrf: string, error?: string, saved?: string) => {
     if (!updater.isGit()) {
       return layout("Mise à jour", `<div class="warn"><p>Ce connecteur n'a pas été installé avec <code>git clone</code> : mise à jour automatique impossible.</p></div>`, csrf);
     }
@@ -856,7 +921,7 @@ ${rightsBlock({
     const prog = job ? updateProgress(job) : undefined;
     const icon = { done: "✓", running: "●", waiting: "○", failed: "✗" } as const;
     const jobBox = job && prog
-      ? `<div class="card upd"><div class="head">${job.state === "running" ? "Mise à jour en cours…" : job.state === "done" ? "Mise à jour installée" : "Échec de la mise à jour"}</div><div class="body">
+      ? `<div class="card upd"><div class="head">${job.state === "running" ? "Mise à jour en cours…" : job.state === "done" ? "Mise à jour installée" : "Échec de la mise à jour"}${job.auto ? " (automatique)" : ""}</div><div class="body">
 <p class="muted" style="margin-top:0">${esc(job.from.slice(0, 7))} → ${esc(job.to.slice(0, 7))}, commencée ${esc(job.started)}</p>
 <div class="progress ${job.state}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${prog.percent}"><span style="width:${prog.percent}%"></span></div>
 <p class="pct">${prog.percent} %${job.state === "running" ? " — la page se met à jour toute seule" : job.state === "done" ? " — le connecteur redémarre, recharge la page dans quelques secondes" : " — la version précédente a été remise"}</p>
@@ -877,16 +942,39 @@ ${c.dirty.length ? `<p class="err">Fichiers modifiés à la main, mise à jour r
 <form method="post" action="/admin/update/apply">${hidden(csrf)}<input type="hidden" name="target" value="${esc(c.target)}">
 <button type="submit"${running ? " disabled" : ""}>Installer cette version (${esc(c.target.slice(0, 7))})</button></form>`}</div></div>`
       : "";
-    return layout("Mise à jour", `${error ? `<div class="warn"><p class="err">${esc(error)}</p></div>` : ""}${jobBox}
-<form method="post" action="/admin/update/check">${hidden(csrf)}<button type="submit" class="secondary"${running ? " disabled" : ""}>Rechercher les mises à jour</button></form>${checkBox}`, csrf,
+    const p = policy();
+    const at = updater.autoAt(p);
+    const paris = (ms: number) => new Date(ms).toLocaleString("fr-FR", { timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "short" });
+    const autoNote = at && !running ? `<div class="ok"><p>Installation automatique ${at <= Date.now() ? "au prochain passage (au plus tard dans une heure)" : `prévue le ${esc(paris(at))}`}, sauf si tu l'installes avant ou désactives la mise à jour automatique.</p></div>` : "";
+    const autoBox = `<div class="card" style="margin-top:1.2rem"><div class="head">Réglages des mises à jour</div><div class="body">
+<p class="muted" style="margin-top:0">Le connecteur cherche les mises à jour tous les jours, et à chaque ouverture ou rechargement de cette page.</p>
+${saved ? `<p class="ok">${esc(saved)}</p>` : ""}
+<form method="post" action="/admin/update/auto">${hidden(csrf)}
+<label class="switch"><input type="checkbox" name="auto" value="on"${p.auto ? " checked" : ""}><span class="knob"></span><span>Installer automatiquement les nouvelles versions</span></label>
+<p><label>Délai après la publication d'une version : <select name="delay_hours">${UPDATE_DELAYS.map((d) => `<option value="${d}"${d === p.delayHours ? " selected" : ""}>${d === 0 ? "aucun" : d < 24 ? `${d} heures` : d === 24 ? "1 jour" : d === 72 ? "3 jours" : "7 jours"}</option>`).join("")}</select></label></p>
+<div class="warn"><p>Avec l'installation automatique, le code publié sur le dépôt GitHub du projet s'installe sans que tu le relises, et ce code a accès à ton hébergement. Le délai te laisse le temps de lire les nouveautés ci-dessus et de désactiver l'installation si besoin. Les garde-fous restent : refus si des fichiers ont été modifiés à la main, essai de démarrage, retour à la version précédente en cas d'échec, pas de nouvel essai automatique d'une version qui a échoué.</p></div>
+<div class="actions"><button type="submit">Enregistrer</button></div></form></div></div>`;
+    return layout("Mise à jour", `${error ? `<div class="warn"><p class="err">${esc(error)}</p></div>` : ""}${jobBox}${autoNote}
+<form method="post" action="/admin/update/check">${hidden(csrf)}<button type="submit" class="secondary"${running ? " disabled" : ""}>Rechercher les mises à jour</button></form>${checkBox}${autoBox}`, csrf,
       // Refreshed while it runs, and for a short while after (the connector restarts).
       running ? `<meta http-equiv="refresh" content="3">` : job?.state === "done" && job.finished && Date.now() - Date.parse(job.finished) < 90_000 ? `<meta http-equiv="refresh" content="5">` : "");
   };
 
-  app.get("/admin/update", (req, res) => {
+  app.get("/admin/update", async (req, res) => {
     const csrf = guard(req, res);
     if (!csrf) return;
+    // Opening or reloading the page checks again (not more than every 30 s; never while an update runs).
+    await checkNow(stale(PAGE_CHECK_MS));
     send(res, 200, updatePage(csrf));
+  });
+  app.post("/admin/update/auto", form, (req, res) => {
+    const csrf = guard(req, res, true);
+    if (!csrf) return;
+    const auto = req.body?.auto === "on";
+    const d = Number(req.body?.delay_hours);
+    const delay = UPDATE_DELAYS.includes(d) ? d : 24;
+    updateSettingsFile(o.settingsPath, (r) => { r.updates = { ...(r.updates ?? {}), auto, delay_hours: delay }; });
+    send(res, 200, updatePage(csrf, undefined, auto ? `Installation automatique activée, délai : ${delay} h.` : "Installation automatique désactivée."));
   });
   app.post("/admin/update/check", form, async (req, res) => {
     const csrf = guard(req, res, true);
@@ -901,4 +989,5 @@ ${c.dirty.length ? `<p class="err">Fichiers modifiés à la main, mise à jour r
     if (err) { send(res, 400, updatePage(csrf, err)); return; }
     res.redirect(303, "/admin/update");
   });
+  return { wake };
 }

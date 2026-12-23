@@ -142,7 +142,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
           } else {
             if (reason.length < 5) return text("Give a reason: one short sentence saying why you make this change. It is shown to the user and kept in the change history.", true);
             preview = await t.preview(ctx, args);
-            target = preview.target?.paths ?? preview.target?.domains ?? [];
+            target = preview.target?.paths ?? preview.target?.domains ?? (preview.target?.text ? [preview.target.text] : []);
             const outside = outsideTargets(ctx, preview.target);
             if (outside.length) {
               history.add({ tool: t.name, summary: preview.summary, target, reason, args: maskArgs(args), outcome: "refused", why: "outside the workspace", client: who(client) });
@@ -165,7 +165,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
                 clientId: client, clientName: ctx.clientName?.(client) ?? client,
                 command: preview.summary, cwd: target.join("\n"), reason,
                 kind: conflicts.length ? "connector" : "write",
-                notes: [...(preview.details ?? []), ...conflicts.map((c) => `Connecteur : ${c}`), ...(preview.alwaysAsk && ctx.settings?.write?.approval === "connector_only" ? [`Demandé même sans demande pour les actions simples : ${preview.alwaysAsk}`] : [])],
+                notes: [...(preview.details ?? []), ...conflicts.map((c) => `Connecteur : ${c}`), ...(preview.alwaysAsk ? [`Attention : ${preview.alwaysAsk}${ctx.settings?.write?.approval === "connector_only" ? " (toujours demandé, même sans demande pour les actions simples)" : ""}`] : [])],
               });
               history.add({ tool: t.name, summary: preview.summary, target, reason, args: maskArgs(args), outcome: "asked", client: who(client) });
               return text(JSON.stringify({
@@ -187,7 +187,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
               message:
                 `${conflicts.length ? "⚠️ Cette action touche le connecteur lui-même :\n• " + conflicts.join("\n• ") + "\n\n" : ""}` +
                 `Action demandée par l'IA : ${preview.summary}\n` +
-                `${(preview.details ?? []).map((d) => "• " + d).join("\n")}${preview.undo ? `\nPour annuler : ${preview.undo}` : ""}`,
+                `${(preview.details ?? []).map((d) => "• " + d).join("\n")}${preview.alwaysAsk ? `\n⚠️ Attention : ${preview.alwaysAsk}` : ""}${preview.undo ? `\nPour annuler : ${preview.undo}` : ""}`,
               requestedSchema: { type: "object", properties: { allow: { type: "boolean", title: "Autoriser cette action", default: false } }, required: ["allow"] },
             });
             if (r.action !== "accept" || r.content?.allow !== true) {
@@ -692,3 +692,289 @@ WRITE_TOOLS.push(
     },
   },
 );
+
+// ---------------------------------------------------------------- level 1, group 3: email settings without secrets
+//
+// One `Email` call per action, no password. Mail that would leave the account (a forwarder or a default address
+// pointing outside the account's domains) and mail that would be lost without notice are always asked.
+
+const ADDRESS = z.string().trim().toLowerCase().max(254).regex(/^[^\s@,;:"<>()\\|]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/, "one email address, e.g. contact@example.com");
+const DOMAIN = z.string().trim().toLowerCase().regex(/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/, "a domain, e.g. example.com");
+const domainOfAddress = (a: string) => a.slice(a.lastIndexOf("@") + 1);
+const localOf = (a: string) => a.slice(0, a.lastIndexOf("@"));
+
+export async function accountDomains(ctx: Context): Promise<string[]> {
+  const d = (await ctx.client.uapi("DomainInfo", "list_domains")).data ?? {};
+  return [d.main_domain, ...asList(d.addon_domains), ...asList(d.sub_domains), ...asList(d.parked_domains)].filter(Boolean).map((x: any) => String(x).toLowerCase());
+}
+async function ownDomain(ctx: Context, domain: string): Promise<string[]> {
+  const all = await accountDomains(ctx);
+  if (!all.includes(domain)) throw refuse(`${domain} is not a domain of this cPanel account.`);
+  return all;
+}
+async function forwardsOf(ctx: Context, address: string): Promise<string[]> {
+  const r = asList((await ctx.client.uapi("Email", "list_forwarders", { domain: domainOfAddress(address) })).data);
+  return r.filter((f: any) => String(f.dest ?? f.html_dest ?? "").toLowerCase() === address).map((f: any) => String(f.forward ?? f.html_forward ?? "").toLowerCase());
+}
+async function defaultOf(ctx: Context, domain: string): Promise<string> {
+  const r = asList((await ctx.client.uapi("Email", "list_default_address", { domain })).data);
+  return String((r.find((x: any) => String(x.domain).toLowerCase() === domain) ?? r[0])?.defaultaddress ?? "");
+}
+/** Plain words for a default address value. */
+export function defaultMeaning(v: string): string {
+  if (/^:fail:/.test(v)) return `refusés avec un message d'erreur${v.replace(/^:fail:\s*/, "") ? ` (« ${v.replace(/^:fail:\s*/, "")} »)` : ""}`;
+  if (/^:blackhole:/.test(v)) return "supprimés sans prévenir l'expéditeur";
+  if (/^[|/]/.test(v)) return `envoyés à un programme (${v})`;
+  return v ? `transférés à ${v}` : "comportement par défaut de l'hébergeur";
+}
+async function responderOf(ctx: Context, address: string): Promise<any | null> {
+  const list = asList((await ctx.client.uapi("Email", "list_auto_responders", { domain: domainOfAddress(address) })).data);
+  if (!list.some((a: any) => String(a.email).toLowerCase() === address)) return null;
+  return (await ctx.client.uapi("Email", "get_auto_responder", { email: address })).data ?? {};
+}
+const isoOf = (t: any) => (Number(t) > 0 ? new Date(Number(t) * 1000).toISOString() : "");
+const short = (s: string, n = 120) => (s.length > n ? `${s.slice(0, n)}… (${s.length} caractères)` : s);
+function responderArgs(address: string, a: any): string {
+  return `email_autoresponders_set avec address = "${address}", subject = "${a.subject ?? ""}", from_name = "${a.from ?? ""}", interval_hours = ${Number(a.interval ?? 24)}, html = ${!!Number(a.is_html ?? 0)}${isoOf(a.start) ? `, start = "${isoOf(a.start)}"` : ""}${isoOf(a.stop) ? `, stop = "${isoOf(a.stop)}"` : ""} et le texte précédent (renvoyé dans le résultat sous previous.body)`;
+}
+const DATE = z.string().trim().max(40).refine((s) => !Number.isNaN(Date.parse(s)), "a date, e.g. 2026-12-24 or 2026-12-24T18:00:00+01:00");
+
+WRITE_TOOLS.push(
+  {
+    name: "email_forwarders_create",
+    simple: true,
+    title: "Forward an address to another one",
+    description: "Sends a copy of the mail of an address of the account to another address; a destination outside the account's domains is always asked",
+    input: { address: ADDRESS.describe("Address of the account whose mail is forwarded"), to: ADDRESS.describe("Address that receives the copies") },
+    requires: "email_forwarders_list",
+    async preview(ctx, { address, to }) {
+      const domains = await ownDomain(ctx, domainOfAddress(address));
+      if (to === address) throw refuse("An address cannot be forwarded to itself.");
+      const now = await forwardsOf(ctx, address);
+      if (now.includes(to)) throw refuse(`${address} is already forwarded to ${to}.`);
+      const outside = !domains.includes(domainOfAddress(to));
+      return {
+        summary: `Transférer le courrier de ${address} vers ${to}`,
+        details: [`Avant : ${now.length ? now.join(", ") : "aucun transfert"}`, `Après : ${[...now, to].join(", ")}`],
+        undo: `email_forwarders_delete avec address = "${address}" et to = "${to}"`,
+        target: { text: `${address} → ${to}` },
+        ...(outside ? { alwaysAsk: `envoie une copie des messages de ${address} vers une adresse extérieure au compte (${to})` } : {}),
+      };
+    },
+    async run(ctx, { address, to }) {
+      await ctx.client.uapi("Email", "add_forwarder", { domain: domainOfAddress(address), email: address, fwdopt: "fwd", fwdemail: to });
+      return { address, forwarded_to: await forwardsOf(ctx, address) };
+    },
+  },
+  {
+    name: "email_forwarders_delete",
+    simple: true,
+    title: "Delete a forwarder",
+    description: "Stops forwarding an address to one destination (the address and its mailbox are not touched); the undo is given",
+    input: { address: ADDRESS.describe("Forwarded address"), to: ADDRESS.describe("Destination to remove") },
+    requires: "email_forwarders_list",
+    async preview(ctx, { address, to }) {
+      await ownDomain(ctx, domainOfAddress(address));
+      const now = await forwardsOf(ctx, address);
+      if (!now.includes(to)) throw refuse(`${address} is not forwarded to ${to}${now.length ? ` (forwarded to: ${now.join(", ")})` : ""}.`);
+      return {
+        summary: `Arrêter le transfert de ${address} vers ${to}`,
+        details: [`Avant : ${now.join(", ")}`, `Après : ${now.filter((x) => x !== to).join(", ") || "aucun transfert"}`],
+        undo: `email_forwarders_create avec address = "${address}" et to = "${to}"`,
+        target: { text: `${address} → ${to}` },
+      };
+    },
+    async run(ctx, { address, to }) {
+      await ctx.client.uapi("Email", "delete_forwarder", { address, forwarder: to });
+      return { address, forwarded_to: await forwardsOf(ctx, address) };
+    },
+  },
+  {
+    name: "email_default_set",
+    simple: true,
+    title: "Change what a domain does with mail to unknown addresses",
+    description: "Default (catch-all) address of a domain: refuse with a message, drop silently, or forward to an address. Dropping, and forwarding outside the account, are always asked",
+    input: {
+      domain: DOMAIN.describe("Domain of the account"),
+      action: z.enum(["fail", "blackhole", "forward"]).describe("fail = refuse with a message; blackhole = drop without telling the sender; forward = deliver to an address"),
+      target: ADDRESS.optional().describe("Address receiving the mail (forward only)"),
+      message: z.string().trim().max(200).optional().describe("Message sent back to the sender (fail only)"),
+    },
+    requires: "email_default_get",
+    async preview(ctx, { domain, action, target, message }) {
+      const domains = await ownDomain(ctx, domain);
+      if (action === "forward" && !target) throw refuse("forward needs target (the address receiving the mail).");
+      if (action !== "forward" && target) throw refuse("target is only used with forward.");
+      if (action !== "fail" && message) throw refuse("message is only used with fail.");
+      const before = await defaultOf(ctx, domain);
+      const after = action === "fail" ? `:fail: ${message ?? "No such person at this address"}` : action === "blackhole" ? ":blackhole:" : target!;
+      if (before.trim() === after.trim()) throw refuse(`${domain} already does that: nothing to change.`);
+      const undo = /^:fail:/.test(before) ? `email_default_set avec domain = "${domain}", action = "fail"${before.replace(/^:fail:\s*/, "") ? ` et message = "${before.replace(/^:fail:\s*/, "")}"` : ""}`
+        : /^:blackhole:/.test(before) ? `email_default_set avec domain = "${domain}" et action = "blackhole"`
+        : /^[^\s@]+@[^\s@]+$/.test(before) ? `email_default_set avec domain = "${domain}", action = "forward" et target = "${before}"`
+        : `remettre dans cPanel la valeur précédente : ${before || "(vide)"}`;
+      const outside = action === "forward" && !domains.includes(domainOfAddress(target!));
+      return {
+        summary: `Messages vers une adresse inconnue de ${domain} : ${defaultMeaning(after)}`,
+        details: [`Avant : ${defaultMeaning(before)}`, `Après : ${defaultMeaning(after)}`],
+        undo,
+        target: { text: `${domain} ${after}` },
+        ...(action === "blackhole" ? { alwaysAsk: `les messages envoyés à une adresse inconnue de ${domain} seront supprimés sans prévenir personne` }
+          : outside ? { alwaysAsk: `envoie les messages des adresses inconnues de ${domain} vers une adresse extérieure au compte (${target})` } : {}),
+      };
+    },
+    async run(ctx, { domain, action, target, message }) {
+      const p: Record<string, string> = { domain, fwdopt: action === "forward" ? "fwd" : action };
+      if (action === "forward") p.fwdemail = target!;
+      if (action === "fail") p.failmsgs = message ?? "No such person at this address";
+      await ctx.client.uapi("Email", "set_default_address", p);
+      const now = await defaultOf(ctx, domain);
+      return { domain, default_address: now, meaning: defaultMeaning(now) };
+    },
+  },
+  {
+    name: "email_autoresponders_set",
+    simple: true,
+    title: "Create or change an auto-responder",
+    description: "Automatic reply of an address of the account (replaces the existing one; its previous settings are returned to undo). Dates in ISO format; no stop = no end date",
+    input: {
+      address: ADDRESS.describe("Address of the account"),
+      subject: z.string().trim().min(1).max(200).describe("Subject of the reply"),
+      body: z.string().min(1).max(8000).describe("Text of the reply"),
+      from_name: z.string().trim().max(100).optional().describe("Sender name shown (default: kept, or the address' name)"),
+      html: z.boolean().default(false).describe("The text is HTML"),
+      interval_hours: z.number().int().min(0).max(8760).default(24).describe("Hours before replying again to the same sender (0 = every message)"),
+      start: DATE.optional().describe("When it starts (default: now)"),
+      stop: DATE.optional().describe("When it stops (default: never)"),
+    },
+    requires: "email_autoresponders_list",
+    async preview(ctx, { address, subject, body, from_name, interval_hours, start, stop }) {
+      await ownDomain(ctx, domainOfAddress(address));
+      if (start && stop && Date.parse(stop) <= Date.parse(start)) throw refuse("stop must be after start.");
+      if (!start && stop && Date.parse(stop) <= Date.now()) throw refuse("stop is in the past.");
+      const before = await responderOf(ctx, address);
+      return {
+        summary: `${before ? "Modifier" : "Créer"} la réponse automatique de ${address} : « ${subject} »`,
+        details: [
+          `Avant : ${before ? `« ${before.subject ?? ""} », ${short(String(before.body ?? ""))}` : "aucune réponse automatique"}`,
+          `Après : « ${subject} », ${short(body)}`,
+          `Expéditeur : ${from_name ?? before?.from ?? localOf(address)} · intervalle : ${interval_hours} h · du ${start ?? "maintenant"} au ${stop ?? "pas de fin"}`,
+        ],
+        undo: before ? responderArgs(address, before) : `email_autoresponders_delete avec address = "${address}"`,
+        target: { text: `${address} réponse automatique` },
+        ...(interval_hours === 0 ? { alwaysAsk: "répond à chaque message reçu : risque de boucle avec un autre répondeur automatique" } : {}),
+      };
+    },
+    async run(ctx, { address, subject, body, from_name, html, interval_hours, start, stop }) {
+      const before = await responderOf(ctx, address);
+      const sec = (s?: string) => Math.floor((s ? Date.parse(s) : Date.now()) / 1000);
+      await ctx.client.uapi("Email", "add_auto_responder", {
+        email: localOf(address), domain: domainOfAddress(address), from: from_name ?? before?.from ?? localOf(address), subject, body,
+        is_html: html ? 1 : 0, interval: interval_hours, start: sec(start), stop: stop ? sec(stop) : 0, charset: "UTF-8",
+      });
+      const now = await responderOf(ctx, address);
+      return { address, subject: now?.subject, start: isoOf(now?.start) || null, stop: isoOf(now?.stop) || null, ...(before ? { previous: { subject: before.subject, from: before.from, body: before.body, html: !!Number(before.is_html ?? 0), interval_hours: before.interval, start: isoOf(before.start) || null, stop: isoOf(before.stop) || null } } : {}) };
+    },
+  },
+  {
+    name: "email_autoresponders_delete",
+    simple: true,
+    title: "Delete an auto-responder",
+    description: "Removes the automatic reply of an address (the address and its mail are not touched); its settings and text are returned to undo",
+    input: { address: ADDRESS.describe("Address with an auto-responder") },
+    requires: "email_autoresponders_list",
+    async preview(ctx, { address }) {
+      await ownDomain(ctx, domainOfAddress(address));
+      const before = await responderOf(ctx, address);
+      if (!before) throw refuse(`${address} has no auto-responder.`);
+      return {
+        summary: `Supprimer la réponse automatique de ${address} (« ${before.subject ?? ""} »)`,
+        details: [`Avant : « ${before.subject ?? ""} », ${short(String(before.body ?? ""))}`, "Après : aucune réponse automatique"],
+        undo: responderArgs(address, before),
+        target: { text: `${address} réponse automatique` },
+      };
+    },
+    async run(ctx, { address }) {
+      const before = await responderOf(ctx, address);
+      await ctx.client.uapi("Email", "delete_auto_responder", { email: address });
+      return { address, deleted: true, previous: before ? { subject: before.subject, from: before.from, body: before.body, html: !!Number(before.is_html ?? 0), interval_hours: before.interval, start: isoOf(before.start) || null, stop: isoOf(before.stop) || null } : null };
+    },
+  },
+  {
+    name: "email_spam_set",
+    simple: true,
+    title: "Change the spam protection settings",
+    description: "SpamAssassin of the account: on or off, score threshold, spam box, automatic deletion and its score. Turning protection off and deleting spam automatically are always asked",
+    input: {
+      enabled: z.boolean().optional().describe("Spam protection on or off"),
+      score_threshold: z.number().min(0.1).max(100).optional().describe("Score from which a message is marked as spam (lower = stricter; default 5)"),
+      spam_box: z.boolean().optional().describe("Put spam in a separate folder instead of the inbox"),
+      auto_delete: z.boolean().optional().describe("Delete spam above auto_delete_score automatically"),
+      auto_delete_score: z.number().int().min(1).max(100).optional().describe("Score from which spam is deleted (with auto_delete)"),
+    },
+    requires: "email_spam_get",
+    async preview(ctx, a) {
+      const s = await spamNow(ctx);
+      if (s.changeable === false) throw refuse("The host does not let this account change its spam settings.");
+      const steps = spamSteps(s, a);
+      if (!steps.length) throw refuse("Nothing to change: give at least one setting that differs from the current one.");
+      const undo = [
+        a.enabled !== undefined && s.enabled !== undefined ? `enabled = ${s.enabled}` : "",
+        a.score_threshold !== undefined && s.threshold !== undefined ? `score_threshold = ${s.threshold}` : "",
+        a.spam_box !== undefined && s.box !== undefined ? `spam_box = ${s.box}` : "",
+        (a.auto_delete !== undefined || a.auto_delete_score !== undefined) && s.autoDelete !== undefined ? `auto_delete = ${s.autoDelete}${s.autoDelete && s.autoDeleteScore ? `, auto_delete_score = ${s.autoDeleteScore}` : ""}` : "",
+      ].filter(Boolean);
+      const deletes = (a.auto_delete === true && !s.autoDelete) || (s.autoDelete && a.auto_delete !== false && a.auto_delete_score !== undefined && a.auto_delete_score < Number(s.autoDeleteScore ?? 0));
+      return {
+        summary: `Anti-spam : ${steps.map((x) => x.label).join(" ; ")}`,
+        details: steps.map((x) => `${x.label} (avant : ${x.before})`),
+        undo: undo.length ? `email_spam_set avec ${undo.join(", ")}` : undefined,
+        target: { text: "anti-spam du compte" },
+        ...(a.enabled === false && s.enabled !== false ? { alwaysAsk: "coupe la protection anti-spam de tout le compte" }
+          : deletes ? { alwaysAsk: "des messages seront supprimés automatiquement, sans passer par la boîte de réception ni le dossier spam" } : {}),
+      };
+    },
+    async run(ctx, a) {
+      const steps = spamSteps(await spamNow(ctx), a);
+      const done: string[] = [];
+      for (const st of steps) {
+        try { await ctx.client.uapi(st.module, st.func, st.params); done.push(st.label); }
+        catch (e) { throw new CpanelError(`${done.length ? `Done: ${done.join("; ")}. ` : ""}Failed at "${st.label}": ${(e as Error).message}`, "api"); }
+      }
+      return { done, now: await spamNow(ctx) };
+    },
+  },
+);
+
+interface SpamNow { enabled?: boolean; box?: boolean; autoDelete?: boolean; autoDeleteScore?: number; threshold?: number; changeable?: boolean }
+async function spamNow(ctx: Context): Promise<SpamNow> {
+  const d = (await ctx.client.uapi("Email", "get_spam_settings")).data ?? {};
+  const on = (v: any) => (v === undefined || v === null ? undefined : !!Number(v));
+  let threshold: number | undefined;
+  try {
+    const p = (await ctx.client.uapi("SpamAssassin", "get_user_preferences")).data ?? {};
+    const v = asList(p.required_score)[0];
+    if (v !== undefined && !Number.isNaN(Number(v))) threshold = Number(v);
+  } catch { /* optional */ }
+  return {
+    enabled: on(d.spam_enabled), box: on(d.spam_box_enabled), autoDelete: on(d.spam_auto_delete ?? d.cpuser_spam_auto_delete),
+    autoDeleteScore: d.spam_auto_delete_score ?? d.cpuser_spam_auto_delete_score ?? undefined, threshold,
+    changeable: d.spam_status_changeable === undefined ? undefined : !!Number(d.spam_status_changeable),
+  };
+}
+function spamSteps(s: SpamNow, a: any): { module: string; func: string; params: Record<string, string>; label: string; before: string }[] {
+  const out: { module: string; func: string; params: Record<string, string>; label: string; before: string }[] = [];
+  const yn = (v?: boolean) => (v === undefined ? "inconnu" : v ? "activé" : "désactivé");
+  if (a.enabled !== undefined && a.enabled !== s.enabled) out.push({ module: "Email", func: a.enabled ? "enable_spam_assassin" : "disable_spam_assassin", params: {}, label: `protection ${a.enabled ? "activée" : "désactivée"}`, before: yn(s.enabled) });
+  if (a.score_threshold !== undefined && a.score_threshold !== s.threshold) out.push({ module: "SpamAssassin", func: "update_user_preference", params: { preference: "required_score", value: String(a.score_threshold) }, label: `seuil de spam ${a.score_threshold}`, before: String(s.threshold ?? "inconnu") });
+  if (a.spam_box !== undefined && a.spam_box !== s.box) out.push({ module: "Email", func: a.spam_box ? "enable_spam_box" : "disable_spam_box", params: {}, label: `dossier spam ${a.spam_box ? "activé" : "désactivé"}`, before: yn(s.box) });
+  if (a.auto_delete === false) {
+    if (s.autoDelete !== false) out.push({ module: "Email", func: "disable_spam_autodelete", params: {}, label: "suppression automatique désactivée", before: yn(s.autoDelete) });
+  } else if (a.auto_delete === true || (a.auto_delete_score !== undefined && s.autoDelete)) {
+    const score = a.auto_delete_score ?? s.autoDeleteScore ?? 5;
+    if (!(s.autoDelete && Number(s.autoDeleteScore) === score)) out.push({ module: "Email", func: "add_spam_filter", params: { required_score: String(score) }, label: `suppression automatique à partir du score ${score}`, before: s.autoDelete ? `activée, score ${s.autoDeleteScore ?? "?"}` : yn(s.autoDelete) });
+  } else if (a.auto_delete_score !== undefined) {
+    throw refuse("auto_delete_score needs auto_delete = true (automatic deletion is off).");
+  }
+  return out;
+}

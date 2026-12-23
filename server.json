@@ -3,7 +3,7 @@
   "name": "io.github.Prince-des-Lilas-III/cpanel-mcp-fr",
   "title": "cPanel (safety-first)",
   "description": "Safety-first cPanel server, read-only by default; opt-in writes, each one approved.",
-  "version": "0.33.1",
+  "version": "0.34.0",
   "repository": {
     "url": "https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "cpanel-mcp-fr",
-      "version": "0.33.1",
+      "version": "0.34.0",
       "transport": {
         "type": "stdio"
       },

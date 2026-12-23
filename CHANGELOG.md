@@ -12,6 +12,28 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Added
 - The GitHub wiki is a copy of `README.md` and `docs/`, updated at each change on `main` (`.github/workflows/wiki.yml`). Edit `docs/`, not the wiki.
 
+## 0.34.0 — 2026-12-23
+
+Level 1, group 3 of the planning document (first part): email settings that hold no secret. One `Email` call per action (the spam settings may need several, done in order). All these tools are "simple" (they can run without asking if the user chose so), except the cases marked *always asked*.
+
+### Added
+- `email_forwarders_create` (address\*, to\*): forwards an address of the account to another address (`Email::add_forwarder`, `fwdopt=fwd`). The address must belong to one of the account's domains (main, addon, subdomain, parked); a forwarder that already exists, or an address forwarded to itself, is refused; only plain email addresses are accepted (no pipe to a program, no system user). *Always asked* when the destination is outside the account's domains (mail would leave the account). Undo: `email_forwarders_delete`.
+- `email_forwarders_delete` (address\*, to\*): stops forwarding an address to one destination (`Email::delete_forwarder`); the address and its mailbox are not touched; refused if that forwarder does not exist (the existing destinations are listed). Undo: `email_forwarders_create`.
+- `email_default_set` (domain\*, action\* = fail | blackhole | forward, target, message): what a domain does with mail sent to an unknown address (`Email::set_default_address`): refuse with a message (default text "No such person at this address"), drop silently, or forward to an address. `target` only with forward (required), `message` only with fail; refused if nothing changes. *Always asked*: drop silently (mail lost without telling anyone), and forward to an address outside the account. The undo is built from the previous value (fail with its message, blackhole, or forward); a previous value that is a pipe to a program is shown so it can be put back in cPanel.
+- `email_autoresponders_set` (address\*, subject\*, body\*, from_name, html, interval_hours, start, stop): creates or replaces the automatic reply of an address (`Email::add_auto_responder`, UTF-8). Dates in ISO format; no start = now, no stop = no end date; `stop` must be after `start` and not in the past. Subject up to 200 characters, text up to 8,000, sender name up to 100 (kept from the existing reply, else the part before @). When a reply already existed, its settings and full text are returned under `previous`, and the undo repeats them. *Always asked*: `interval_hours = 0` (replies to every message: risk of a loop with another auto-responder).
+- `email_autoresponders_delete` (address\*): removes the automatic reply of an address (`Email::delete_auto_responder`); refused if there is none; its settings and full text are returned under `previous` for the undo.
+- `email_spam_set` (enabled, score_threshold, spam_box, auto_delete, auto_delete_score): SpamAssassin settings of the account: protection on or off (`Email::enable_spam_assassin` / `disable_spam_assassin`), score from which a message is marked as spam (`SpamAssassin::update_user_preference`, `required_score`), spam box (`Email::enable_spam_box` / `disable_spam_box`), automatic deletion and its score (`Email::add_spam_filter` / `disable_spam_autodelete`). Only the settings that differ are changed; refused if nothing differs, if the host does not let the account change them (`spam_status_changeable = 0`), or if `auto_delete_score` is given while automatic deletion is off. *Always asked*: turning protection off, turning automatic deletion on, and lowering its score (more mail deleted). If a step fails, the answer says which steps were already done. The undo gives the previous values.
+- Helper `accountDomains` (all the account's domains, from `DomainInfo::list_domains`), used to check that an address belongs to the account.
+
+### Changed
+- The confirmation window (local mode) now shows why an action is always asked ("⚠️ Attention : …"), and the approval page (remote mode) shows it in every approval mode, not only with "simple changes without asking".
+
+### Fixed
+- The change history kept no target for tools whose target is a text rather than a path or a domain (Apache handlers and MIME types since 0.33.0, and the new email tools): the target is now recorded.
+
+### Tests
+- New `test/email-writes.test.mjs` (5 tests, fake cPanel keeping forwarders, default addresses, auto-responders and spam settings): tools offered, forwarding inside the account without asking and outside asked, refusals (foreign domain, duplicate, itself, pipe), undo and history target; default address (blackhole and outside asked, undo from the previous value, missing target, nothing to change); auto-responders (create, replace with `previous`, sender name kept, no stop = 0, interval 0 asked, date checks, delete); spam (harmless changes without asking, auto-delete and its lower score asked, higher score not asked, turning off asked, partial failure message, host refusal). 140 tests in all.
+
 ## 0.33.1 — 2026-12-23
 
 Documentation and CI fixes (no change in behaviour).

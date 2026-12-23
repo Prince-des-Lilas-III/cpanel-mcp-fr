@@ -1,0 +1,189 @@
+// Level 1, group 3 (first part): forwarders, default address, auto-responders, spam settings, against a fake cPanel.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { buildServer } from "../dist/server.js";
+import { detect } from "../dist/detection.js";
+import { CpanelClient } from "../dist/cpanel.js";
+import { loadConfig } from "../dist/config.js";
+import { loadSettings } from "../dist/settings.js";
+import { connectionCtx } from "../dist/workspace.js";
+
+function fakeMail() {
+  const fwd = [{ dest: "contact@example.com", forward: "moi@example.com" }];
+  const defaults = { "example.com": ":fail: No Such User Here", "example.org": "moi@example.com" };
+  const responders = new Map([["conge@example.com", { subject: "Absent", from: "Moi", body: "Je suis absent.", is_html: 0, interval: 24, start: 1767000000, stop: 0, charset: "utf-8" }]]);
+  const spam = { spam_enabled: 1, spam_box_enabled: 0, spam_auto_delete: 0, spam_auto_delete_score: 10, spam_status_changeable: 1 };
+  let threshold = 5;
+  let failOn = null;
+  const calls = [];
+  const ok = (data) => ({ result: { status: 1, data, errors: null, messages: null, metadata: {}, warnings: null } });
+  const ko = (m) => ({ result: { status: 0, errors: [m], data: null } });
+  const f = async (url) => {
+    const u = new URL(url), q = u.searchParams, key = u.pathname.replace("/execute/", "");
+    calls.push({ key, q: Object.fromEntries(q) });
+    if (failOn === key) return new Response(JSON.stringify(ko("refused by the fake")));
+    const routes = {
+      "DomainInfo/list_domains": () => ok({ main_domain: "example.com", addon_domains: ["example.org"], sub_domains: ["blog.example.com"], parked_domains: [] }),
+      "Variables/get_user_information": () => ok({ user: "demo", home: "/home/demo" }),
+      "Features/list_features": () => ok({}),
+      "Email/list_forwarders": () => ok(fwd.filter((x) => !q.get("domain") || x.dest.endsWith("@" + q.get("domain")))),
+      "Email/list_domain_forwarders": () => ok([]),
+      "Email/add_forwarder": () => { fwd.push({ dest: q.get("email"), forward: q.get("fwdemail") }); return ok([{ email: q.get("email"), forward: q.get("fwdemail") }]); },
+      "Email/delete_forwarder": () => { const i = fwd.findIndex((x) => x.dest === q.get("address") && x.forward === q.get("forwarder")); if (i < 0) return ko("no such forwarder"); fwd.splice(i, 1); return ok(null); },
+      "Email/list_default_address": () => ok(Object.entries(defaults).filter(([d]) => !q.get("domain") || d === q.get("domain")).map(([domain, defaultaddress]) => ({ domain, defaultaddress }))),
+      "Email/set_default_address": () => { const o = q.get("fwdopt"); defaults[q.get("domain")] = o === "fail" ? `:fail: ${q.get("failmsgs")}` : o === "blackhole" ? ":blackhole:" : q.get("fwdemail"); return ok([{ domain: q.get("domain"), dest: defaults[q.get("domain")] }]); },
+      "Email/list_auto_responders": () => ok([...responders.entries()].filter(([a]) => a.endsWith("@" + q.get("domain"))).map(([email, r]) => ({ email, subject: r.subject }))),
+      "Email/get_auto_responder": () => ok(responders.get(q.get("email")) ?? {}),
+      "Email/add_auto_responder": () => { responders.set(`${q.get("email")}@${q.get("domain")}`, { subject: q.get("subject"), from: q.get("from"), body: q.get("body"), is_html: Number(q.get("is_html")), interval: Number(q.get("interval")), start: Number(q.get("start")), stop: Number(q.get("stop")) }); return ok(null); },
+      "Email/delete_auto_responder": () => (responders.delete(q.get("email")) ? ok(null) : ko("none")),
+      "Email/get_spam_settings": () => ok({ ...spam }),
+      "SpamAssassin/get_user_preferences": () => ok({ required_score: [threshold] }),
+      "SpamAssassin/update_user_preference": () => { threshold = Number(q.get("value")); return ok({ required_score: [threshold] }); },
+      "Email/enable_spam_assassin": () => { spam.spam_enabled = 1; return ok(null); },
+      "Email/disable_spam_assassin": () => { spam.spam_enabled = 0; return ok(null); },
+      "Email/enable_spam_box": () => { spam.spam_box_enabled = 1; return ok(null); },
+      "Email/disable_spam_box": () => { spam.spam_box_enabled = 0; return ok(null); },
+      "Email/add_spam_filter": () => { spam.spam_auto_delete = 1; spam.spam_auto_delete_score = Number(q.get("required_score")); return ok(null); },
+      "Email/disable_spam_autodelete": () => { spam.spam_auto_delete = 0; return ok(null); },
+    };
+    const h = routes[key];
+    return new Response(JSON.stringify(h ? h() : { result: { status: 0, errors: [`Failed to load module “${key.split("/")[0]}”`] } }));
+  };
+  return { f, fwd, defaults, responders, spam, calls, threshold: () => threshold, failOn: (k) => (failOn = k) };
+}
+
+async function connect({ approval = "connector_only", fake = fakeMail() } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "cpmcp-em-"));
+  const path = join(dir, "config.json");
+  writeFileSync(path, JSON.stringify({ write: { enabled: true, approval } }), { mode: 0o600 });
+  const cfg = loadConfig({ CPANEL_HOST: "h.example.net", CPANEL_USERNAME: "demo", CPANEL_API_TOKEN: "T" });
+  const base = { client: new CpanelClient(cfg, fake.f), cfg, settings: loadSettings({ CPANEL_MCP_CONFIG: path }) };
+  const { server } = await buildServer(connectionCtx(base, undefined), await detect(base));
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "1" }, { capabilities: { elicitation: {} } });
+  const asked = [];
+  client.setRequestHandler(ElicitRequestSchema, async (req) => { asked.push(req.params.message); return { action: "accept", content: { allow: true } }; });
+  await Promise.all([server.connect(a), client.connect(b)]);
+  const call = async (name, args) => {
+    const r = await client.callTool({ name, arguments: { reason: "test du connecteur", ...args } });
+    let json = null; try { json = JSON.parse(r.content[0].text); } catch {}
+    return { error: !!r.isError, text: r.content[0].text, json };
+  };
+  const history = () => { try { return readFileSync(join(dir, "history.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l)); } catch { return []; } };
+  return { call, asked, fake, history, names: async () => (await client.listTools()).tools.map((t) => t.name) };
+}
+
+const NEW = ["email_forwarders_create", "email_forwarders_delete", "email_default_set", "email_autoresponders_set", "email_autoresponders_delete", "email_spam_set"];
+
+test("email write tools are offered when writing is on", async () => {
+  const names = await (await connect()).names();
+  for (const n of NEW) assert.ok(names.includes(n), n);
+});
+
+test("forwarders: inside the account without asking, outside always asked, refusals, undo", async () => {
+  const c = await connect();
+  const inside = await c.call("email_forwarders_create", { address: "Contact@Example.com", to: "equipe@example.org" });
+  assert.equal(inside.error, false, inside.text);
+  assert.equal(c.asked.length, 0, "inside the account: not asked");
+  assert.deepEqual(inside.json.result.forwarded_to.sort(), ["equipe@example.org", "moi@example.com"]);
+  const outside = await c.call("email_forwarders_create", { address: "contact@example.com", to: "quelquun@ailleurs.net" });
+  assert.equal(outside.error, false, outside.text);
+  assert.equal(c.asked.length, 1, "outside the account: asked");
+  assert.match(c.asked[0], /extérieure au compte/);
+  assert.match((await c.call("email_forwarders_create", { address: "contact@example.com", to: "moi@example.com" })).text, /already forwarded/);
+  assert.match((await c.call("email_forwarders_create", { address: "x@pas-a-moi.com", to: "moi@example.com" })).text, /not a domain of this cPanel account/);
+  assert.match((await c.call("email_forwarders_create", { address: "contact@example.com", to: "contact@example.com" })).text, /itself/);
+  assert.equal((await c.call("email_forwarders_create", { address: "contact@example.com", to: "|/bin/sh" })).error, true, "pipes refused by the schema");
+  const del = await c.call("email_forwarders_delete", { address: "contact@example.com", to: "quelquun@ailleurs.net" });
+  assert.equal(del.error, false, del.text);
+  assert.match(del.json.undo ?? JSON.stringify(del.json), /email_forwarders_create/);
+  assert.ok(!c.fake.fwd.some((x) => x.forward === "quelquun@ailleurs.net"));
+  assert.match((await c.call("email_forwarders_delete", { address: "contact@example.com", to: "personne@example.com" })).text, /is not forwarded to/);
+  const h = c.history().filter((x) => x.outcome === "done");
+  assert.ok(h.some((x) => x.tool === "email_forwarders_delete" && x.reason === "test du connecteur" && /contact@example.com/.test(x.target)));
+});
+
+test("default address: forward inside not asked, blackhole and outside asked, undo from the previous value", async () => {
+  const c = await connect();
+  const r = await c.call("email_default_set", { domain: "example.com", action: "forward", target: "moi@example.com" });
+  assert.equal(r.error, false, r.text);
+  assert.equal(c.asked.length, 0);
+  assert.equal(c.fake.defaults["example.com"], "moi@example.com");
+  assert.match(JSON.stringify(r.json), /action = \\"fail\\" et message = \\"No Such User Here\\"/);
+  await c.call("email_default_set", { domain: "example.com", action: "blackhole" });
+  assert.equal(c.asked.length, 1);
+  assert.match(c.asked[0], /supprimés sans prévenir/);
+  await c.call("email_default_set", { domain: "example.org", action: "forward", target: "x@ailleurs.net" });
+  assert.equal(c.asked.length, 2);
+  assert.match(c.asked[1], /extérieure au compte/);
+  const back = await c.call("email_default_set", { domain: "example.com", action: "fail", message: "Adresse inconnue" });
+  assert.equal(back.error, false, back.text);
+  assert.equal(c.fake.defaults["example.com"], ":fail: Adresse inconnue");
+  assert.match((await c.call("email_default_set", { domain: "example.com", action: "forward" })).text, /needs target/);
+  assert.match((await c.call("email_default_set", { domain: "example.com", action: "fail", message: "Adresse inconnue" })).text, /nothing to change/);
+  assert.match((await c.call("email_default_set", { domain: "autre.fr", action: "blackhole" })).text, /not a domain/);
+});
+
+test("auto-responders: create, replace with previous returned, interval 0 asked, delete, refusals", async () => {
+  const c = await connect();
+  const mk = await c.call("email_autoresponders_set", { address: "info@example.com", subject: "Fermé", body: "Nous sommes fermés jusqu'au 2 janvier.", stop: "2099-01-02T09:00:00Z" });
+  assert.equal(mk.error, false, mk.text);
+  assert.equal(c.asked.length, 0);
+  const made = c.fake.responders.get("info@example.com");
+  assert.equal(made.subject, "Fermé");
+  assert.equal(made.from, "info");
+  assert.equal(made.stop, Math.floor(Date.parse("2099-01-02T09:00:00Z") / 1000));
+  assert.match(JSON.stringify(mk.json), /email_autoresponders_delete/);
+  const rep = await c.call("email_autoresponders_set", { address: "conge@example.com", subject: "Congés", body: "Retour le 5." });
+  assert.equal(rep.error, false, rep.text);
+  assert.equal(rep.json.result.previous.body, "Je suis absent.");
+  assert.equal(c.fake.responders.get("conge@example.com").from, "Moi", "sender name kept");
+  assert.equal(c.fake.responders.get("conge@example.com").stop, 0, "no stop = never");
+  await c.call("email_autoresponders_set", { address: "conge@example.com", subject: "Congés", body: "Retour le 5.", interval_hours: 0 });
+  assert.equal(c.asked.length, 1);
+  assert.match(c.asked[0], /boucle/);
+  assert.match((await c.call("email_autoresponders_set", { address: "a@example.com", subject: "s", body: "b", start: "2099-01-02", stop: "2099-01-01" })).text, /stop must be after start/);
+  assert.match((await c.call("email_autoresponders_set", { address: "a@example.com", subject: "s", body: "b", stop: "2001-01-01" })).text, /in the past/);
+  const del = await c.call("email_autoresponders_delete", { address: "conge@example.com" });
+  assert.equal(del.error, false, del.text);
+  assert.equal(del.json.result.previous.subject, "Congés");
+  assert.ok(!c.fake.responders.has("conge@example.com"));
+  assert.match((await c.call("email_autoresponders_delete", { address: "conge@example.com" })).text, /has no auto-responder/);
+});
+
+test("spam settings: harmless changes run, turning off and auto-delete asked, partial failure explained", async () => {
+  const c = await connect();
+  const box = await c.call("email_spam_set", { spam_box: true, score_threshold: 4 });
+  assert.equal(box.error, false, box.text);
+  assert.equal(c.asked.length, 0);
+  assert.equal(c.fake.spam.spam_box_enabled, 1);
+  assert.equal(c.fake.threshold(), 4);
+  assert.match(JSON.stringify(box.json), /spam_box = false/);
+  assert.match((await c.call("email_spam_set", { spam_box: true })).text, /Nothing to change/);
+  await c.call("email_spam_set", { auto_delete: true, auto_delete_score: 8 });
+  assert.equal(c.asked.length, 1);
+  assert.match(c.asked[0], /supprimés automatiquement/);
+  assert.equal(c.fake.spam.spam_auto_delete_score, 8);
+  await c.call("email_spam_set", { auto_delete_score: 12 });
+  assert.equal(c.asked.length, 1, "raising the deletion score deletes less: not asked");
+  await c.call("email_spam_set", { auto_delete_score: 6 });
+  assert.equal(c.asked.length, 2, "lowering it deletes more: asked");
+  await c.call("email_spam_set", { enabled: false });
+  assert.equal(c.asked.length, 3);
+  assert.match(c.asked[2], /coupe la protection/);
+  assert.equal(c.fake.spam.spam_enabled, 0);
+  c.fake.failOn("Email/disable_spam_box");
+  const half = await c.call("email_spam_set", { enabled: true, spam_box: false });
+  assert.equal(half.error, true);
+  assert.match(half.text, /Done: protection activée.*Failed at "dossier spam désactivé"/s);
+  const off = await connect();
+  assert.match((await off.call("email_spam_set", { auto_delete_score: 9 })).text, /needs auto_delete = true/);
+  off.fake.spam.spam_status_changeable = 0;
+  assert.match((await off.call("email_spam_set", { spam_box: true })).text, /does not let this account/);
+});

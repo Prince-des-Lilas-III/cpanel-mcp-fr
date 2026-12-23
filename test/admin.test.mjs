@@ -213,3 +213,35 @@ test("workspace of a connection: icon in the list, fixed root, folder clicked sh
   assert.match((await a.req("/admin/connections")).text, list.text.includes("icon-link") ? /icon-link/ : /./);
   } finally { await a.close(); }
 });
+
+test("session: pushed back at each page, back to the same page after signing in, duplicate cookies tolerated", async () => {
+  const { safeNext } = await import("../dist/admin.js");
+  assert.equal(safeNext("/admin/update"), "/admin/update");
+  assert.equal(safeNext("/admin/connections/settings?client=c_demo"), "/admin/connections/settings?client=c_demo");
+  for (const bad of ["https://evil.example", "//evil.example", "/admin/../x", "/adminx", "/admin/update?x=<b>", ""]) assert.equal(safeNext(bad), "/admin", bad);
+  const a = await start();
+  try {
+    // signed out on the update page: the sign-in form brings back there
+    const page = await a.req("/admin/update");
+    assert.match(page.text, /name="next" value="\/admin\/update"/);
+    const r = await a.req("/admin/login", { method: "POST", body: { username: "localhost", password: PW, next: "/admin/update" } });
+    assert.equal(r.status, 303);
+    assert.equal(r.location, "/admin/update");
+    assert.equal((await a.req("/admin/login", { method: "POST", body: { username: "localhost", password: PW, next: "https://evil.example" } })).location, "/admin");
+    const cookie = r.setCookie.split(";")[0];
+    a.setCookie(cookie);
+    // each page renews the session (same anti-forgery token)
+    const g = await a.req("/admin/update");
+    assert.match(g.setCookie ?? "", /cpmcp_admin=\d+\.[^;]+; Max-Age=1800; Path=\/admin/);
+    assert.equal(a.csrf(g.text), a.csrf((await a.req("/admin")).text));
+    // an old cookie sent first (more specific path) does not lock the owner out
+    a.setCookie(`cpmcp_admin=1.old.bad; ${cookie}`);
+    assert.doesNotMatch((await a.req("/admin/update")).text, /name="username"/);
+    // a form sent after the session ended: sign-in form that brings back to the update page
+    a.setCookie("");
+    const late = await a.req("/admin/update/check", { method: "POST", body: { csrf: "x" } });
+    assert.equal(late.status, 403);
+    assert.match(late.text, /Session expirée/);
+    assert.match(late.text, /name="next" value="\/admin\/update"/);
+  } finally { await a.close(); }
+});

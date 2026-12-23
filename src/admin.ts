@@ -307,9 +307,10 @@ class Sessions {
   private sign(s: string) {
     return createHmac("sha256", this.secret).update(s).digest("base64url");
   }
-  issue(): string {
+  /** New session, or the same one (same nonce, so the same anti-forgery token) pushed back 30 minutes. */
+  issue(keep?: string): string {
     const exp = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
-    const nonce = randomBytes(16).toString("base64url");
+    const nonce = keep ?? randomBytes(16).toString("base64url");
     return `${exp}.${nonce}.${this.sign(`${exp}.${nonce}`)}`;
   }
   /** nonce of a valid session, or undefined */
@@ -328,12 +329,23 @@ class Sessions {
   }
 }
 
-function cookieOf(req: Request, name: string): string | undefined {
+/** Every value of a cookie (a browser may send several with the same name, e.g. an old one left on a sub-path). */
+function cookiesOf(req: Request, name: string): string[] {
+  const out: string[] = [];
   for (const part of String(req.headers.cookie ?? "").split(";")) {
     const [k, ...v] = part.trim().split("=");
-    if (k === name) return v.join("=");
+    if (k === name) out.push(v.join("="));
   }
-  return undefined;
+  return out;
+}
+function cookieOf(req: Request, name: string): string | undefined {
+  return cookiesOf(req, name)[0];
+}
+
+/** Page to go back to after signing in: a page of the panel only (never another site). */
+export function safeNext(v: unknown): string {
+  const s = String(v ?? "");
+  return /^\/admin(\/[a-z-]+){0,3}(\?client=[A-Za-z0-9_:.@%-]{1,200})?$/.test(s) ? s : "/admin";
 }
 
 // ---------------------------------------------------------------- settings form
@@ -489,20 +501,24 @@ export function mountAdmin(app: Express, o: AdminOptions) {
         : undefined,
     }, `<h1>${esc(title)}</h1>${body}`);
 
-  const loginPage = (error?: string, username = "") =>
+  const loginPage = (error?: string, username = "", next = "/admin") =>
     page({ title: "Panneau de gestion", host: o.host, width: "narrow" }, `<h1>Panneau de gestion</h1><div class="card"><div class="head">Connexion du propriétaire</div><div class="body">
 <p class="muted" style="margin-top:0">Réservé au propriétaire du connecteur. Une IA ne doit jamais te demander ces identifiants.</p>
 ${error ? `<p class="err">${esc(error)}</p>` : ""}
-<form method="post" action="/admin/login" autocomplete="on">
+<form method="post" action="/admin/login" autocomplete="on"><input type="hidden" name="next" value="${esc(safeNext(next))}">
 ${credentials(username)}
 <div class="actions"><button type="submit" class="wide">Se connecter</button></div>
 </form></div></div>`);
 
   /** Valid session → its CSRF token (and a renewed cookie); otherwise answers with the login page. */
   const guard = (req: Request, res: Response, post = false): string | undefined => {
-    const nonce = sessions.check(cookieOf(req, COOKIE));
-    if (!nonce) { send(res, post ? 403 : 200, loginPage(post ? "Session expirée : reconnecte-toi." : undefined)); return undefined; }
+    const nonce = cookiesOf(req, COOKIE).map((v) => sessions.check(v)).find(Boolean);
+    // After signing in, back to this page (for a form sent too late: to the page it came from).
+    const back = post ? safeNext(req.path.replace(/\/(check|apply|revoke|restart)$/, "")) : safeNext(req.originalUrl);
+    if (!nonce) { send(res, post ? 403 : 200, loginPage(post ? "Session expirée : reconnecte-toi." : undefined, "", back)); return undefined; }
     const csrf = sessions.csrf(nonce);
+    // Each page shown pushes the end of the session back 30 minutes (it ends after 30 minutes without use).
+    res.setHeader("Set-Cookie", `${COOKIE}=${sessions.issue(nonce)}; Max-Age=${SESSION_SECONDS}; ${cookieFlags}`);
     if (post) {
       const got = Buffer.from(String(req.body?.csrf ?? ""));
       const want = Buffer.from(csrf);
@@ -515,11 +531,11 @@ ${credentials(username)}
   app.post("/admin/login", form, (req, res) => {
     const r = o.checkOwner(req.ip ?? "?", String(req.body?.username ?? ""), String(req.body?.password ?? ""));
     if (!r.ok) {
-      send(res, r.wait ? 429 : 401, loginPage(r.wait ? `Trop d'essais. Réessaie dans ${Math.ceil(r.wait / 60)} minute(s).` : "Utilisateur ou mot de passe incorrect.", String(req.body?.username ?? "")));
+      send(res, r.wait ? 429 : 401, loginPage(r.wait ? `Trop d'essais. Réessaie dans ${Math.ceil(r.wait / 60)} minute(s).` : "Utilisateur ou mot de passe incorrect.", String(req.body?.username ?? ""), safeNext(req.body?.next)));
       return;
     }
     res.setHeader("Set-Cookie", `${COOKIE}=${sessions.issue()}; Max-Age=${SESSION_SECONDS}; ${cookieFlags}`);
-    res.redirect(303, "/admin");
+    res.redirect(303, safeNext(req.body?.next));
   });
 
   app.post("/admin/logout", form, (req, res) => {

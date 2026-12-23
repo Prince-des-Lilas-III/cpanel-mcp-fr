@@ -12,6 +12,19 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Added
 - The GitHub wiki is a copy of `README.md` and `docs/`, updated at each change on `main` (`.github/workflows/wiki.yml`). Edit `docs/`, not the wiki.
 
+## 0.34.1 — 2026-12-23
+
+Fix found during the real-server check of the Apache tools.
+
+### Fixed
+- `apache_handlers_create` / `apache_handlers_modify` / `apache_handlers_delete`: a real cPanel groups several extensions in one handler entry (for example `.cgi .pl .plx .ppl .perl` → `cgi-script`, from `Mime::list_handlers`). The tools compared the whole entry with the extension, so an extension inside such a group was not seen: a user handler could have been added on top of a system one (for example on `.pl`). Each extension of the entry is now compared (separated by spaces or commas, with or without the dot, any case). MIME types already split their extensions.
+
+### Checked on the real server (0.34.0)
+- `apache_handlers_list` and `apache_mime_list` now return the host's entries (2 system handlers, 788 system MIME types) instead of an empty list (fix of 0.33.0).
+
+### Tests
+- The fake cPanel of `test/apache-writes.test.mjs` now returns handlers grouped like the real one; a new check refuses a handler on `PERL`, found inside the grouped system entry. 140 tests.
+
 ## 0.34.0 — 2026-12-23
 
 Level 1, group 3 of the planning document (first part): email settings that hold no secret. One `Email` call per action (the spam settings may need several, done in order). All these tools are "simple" (they can run without asking if the user chose so), except the cases marked *always asked*.

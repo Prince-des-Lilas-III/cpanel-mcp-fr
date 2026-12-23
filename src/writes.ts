@@ -527,7 +527,8 @@ const RUNS_CODE = /php|cgi|perl|python|ruby|server-parsed|fcgi|lsapi|proxy|x-htt
 const ACTIVE_TYPE = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/javascript|application\/(x-)?javascript|application\/ecmascript|text\/xml|application\/xml)$/;
 
 async function handlerOf(ctx: Context, ext: string) {
-  return (await apacheHandlers(ctx)).filter((h) => h.extension.toLowerCase() === ext);
+  // cPanel groups several extensions in one entry (".cgi .pl .plx .ppl .perl"): match each of them.
+  return (await apacheHandlers(ctx)).filter((h) => h.extension.toLowerCase().split(/[\s,]+/).filter(Boolean).map((e) => (e.startsWith(".") ? e : `.${e}`)).includes(ext));
 }
 async function mimeOf(ctx: Context, type: string) {
   return (await apacheMimeTypes(ctx)).filter((m) => m.type.toLowerCase() === type);

@@ -15,7 +15,7 @@ import { loadSettings } from "../dist/settings.js";
 import { connectionCtx } from "../dist/workspace.js";
 
 function fakeMime() {
-  const handlers = [{ extension: ".cgi", handler: "cgi-script", origin: "system" }, { extension: ".pl", handler: "cgi-script", origin: "system" }];
+  const handlers = [{ extension: ".cgi .pl .plx .ppl .perl", handler: "cgi-script", origin: "system" }, { extension: ".shtml", handler: "server-parsed", origin: "system" }];
   const mimes = [{ type: "application/json", extension: ".json", origin: "system" }, { type: "image/webp", extension: ".webp", origin: "system" }];
   const calls = [];
   const ok = (data) => ({ result: { status: 1, data, errors: null, messages: null, metadata: {}, warnings: null } });
@@ -79,6 +79,7 @@ test("handlers: create, modify, delete with undo; system refused; code-running h
   assert.match(cr.json.undo, /apache_handlers_delete avec extension = ".md"/);
   assert.match((await c.call("apache_handlers_create", { extension: ".md", handler: "x" })).text, /already has a handler/);
   assert.match((await c.call("apache_handlers_create", { extension: ".pl", handler: "x" })).text, /system handler/);
+  assert.match((await c.call("apache_handlers_create", { extension: "PERL", handler: "x" })).text, /system handler \(cgi-script\)/, "an extension inside a grouped system entry is found");
   assert.match((await c.call("apache_handlers_delete", { extension: ".cgi" })).text, /system handler/);
   const mo = await c.call("apache_handlers_modify", { extension: ".md", handler: "text-plain" });
   assert.equal(mo.error, false, mo.text);

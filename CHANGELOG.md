@@ -3,6 +3,12 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## Unreleased
+
+### Changed
+- Documentation split into pages in `docs/en` and `docs/fr`; the README keeps the presentation, a quick start and the security notes.
+- Moved: `README.fr.md` and `config.example.json` to `docs/`, `SECURITY.md` to `.github/`. No change in the code.
+
 ## 0.33.1 — 2026-12-23
 
 Documentation and CI fixes (no change in behaviour).

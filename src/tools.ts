@@ -85,11 +85,12 @@ export interface DomainInfo {
   redirect?: { to: string; type: string };
 }
 
-function formatRedirect(r: any) {
+export function formatRedirect(r: any) {
   return {
     domain: r.domain === "ALL" ? "(all domains)" : r.domain, path: r.sourceurl ?? r.src ?? "/", to: r.destination ?? r.redirect,
     type: String(r.type ?? r.statuscode ?? "").includes("301") || r.type === "permanent" ? "permanent (301)" : "temporary (302)",
-    www: r.wildcard ? "any" : r.matchwww ? "with or without" : undefined,
+    www: Number(r.matchwww) ? "with or without" : undefined,
+    ...(Number(r.wildcard) ? { wildcard: true } : {}),
   };
 }
 

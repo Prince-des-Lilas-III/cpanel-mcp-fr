@@ -246,6 +246,9 @@ test("filters: create with a move into a folder, replace with the previous given
   assert.deepEqual(rep.json.result.previous.actions, [{ action: "move", target: "Factures" }, { action: "stop" }]);
   assert.match(rep.json.undo, /email_filters_set avec filter_name = "Factures", address = "contact@example.com", rules = \[/);
   assert.equal(c.fake.filters.get("contact@example.com|Factures").enabled, false);
+  assert.match(rep.json.undo, /enabled = true/, "the undo of a change that turned the filter off turns it back on");
+  const kept = await c.call("email_filters_set", { filter_name: "Factures", address: "contact@example.com", rules: [{ field: "subject", match: "contains", value: "invoice" }], actions: [{ action: "forward", target: "compta@example.org" }] });
+  assert.equal(kept.json.result.enabled, false, "enabled not given: a filter turned off stays off");
   // always asked: discard, forward outside
   await c.call("email_filters_set", { filter_name: "Pub", rules: [{ field: "spam_score", match: "above", value: "8" }], actions: [{ action: "discard" }] });
   assert.equal(c.asked.length, 1); assert.match(c.asked[0], /supprimés sans être lus/);

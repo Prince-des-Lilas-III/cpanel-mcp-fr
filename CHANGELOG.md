@@ -12,6 +12,31 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Added
 - The GitHub wiki is a copy of `README.md` and `docs/`, updated at each change on `main` (`.github/workflows/wiki.yml`). Edit `docs/`, not the wiki.
 
+## 0.37.0 — 2026-12-23
+
+Level 1, group 4 of the planning document: redirects, subdomains and aliases. Also a fix found while testing the email filters of 0.36.0 on a real server.
+
+### Added
+- `domains_redirects_set` (domain\*, path, to\*, type, www, wildcard): creates a redirect, or replaces the one of the same domain and path (`Mime::add_redirect`, after `Mime::delete_redirect` when one exists; if the new one is refused, the previous one is put back, and the answer says so or gives the call to make). `path` starts with `/` (default `/`), without `?`, `#`, quotes or spaces; `to` is a full `http(s)://` address without user name or password; `type` = temporary (302, default) or permanent (301); `www` = both (default), without, only (`redirect_www` 0, 1, 2); `wildcard` = also everything below the path (default false). Refused: a rule that would redirect its own destination (endless loop), the same redirect again, a domain that is not on the account, a redirect the tool could not write back (not made by cPanel's rewrite form, or a code other than 301/302). *Always asked*: a destination outside the account's domains, and path `/` (home page, or the whole site with `wildcard`).
+- `domains_redirects_delete` (domain\*, path): removes one redirect; it is returned under `previous` and given as undo. Same refusal for a redirect that cannot be written back; a redirect set for "all domains" is never treated as the domain's own.
+- `domains_subdomains_create` (name\*, parent_domain\*, document_root\*): `SubDomain::addsubdomain` with the folder always given by the caller, inside its workspace. A name under a subdomain is sent to cPanel as a dotted name on the real domain (`fr` on `blog.example.com` → `fr.blog` on `example.com`). Refused: existing name, names cPanel keeps (www, mail, webmail, cpanel…), the home folder itself, private folders (mail, etc, ssl, logs, tmp, any hidden folder…), a file. *Always asked*: a folder that already exists and is not public yet (its content becomes visible). The answer warns when cPanel used another folder, and that there is no certificate yet.
+- `domains_aliases_create` (domain\*): adds a domain showing the site of the main domain (`Park::park`, a recent UAPI function; API 2 `Park::park` when the server does not have it, including the refusals API 2 hides inside its data). Refused: a domain already there, a name under a domain of the account (use `domains_subdomains_create`), `www.`.
+- For the four tools, the domain and the folder (or its `.htaccess`) are checked against the connector's protection and the connection's workspace: a connection limited to a folder cannot redirect a site outside it.
+- Exported helpers `redirectBack` (a cPanel redirect back into the tool's own words) and `redirectLoops`; `formatRedirect` is exported.
+
+### Fixed
+- `email_filters_set`: changing a filter that was off, without giving `enabled`, turned it back on (cPanel does so when it stores a filter), although the tool said the state was kept. It now stays off. The undo of a change always gives the previous state (`enabled = true` or `false`).
+- `domains_redirects_list`: a redirect with the wildcard option was shown as `www: "any"`; it is now `wildcard: true`, and `www` says only whether www is included.
+
+### Checked on the real server (0.36.0)
+- `email_filters_set` / `email_filters_delete` on a mailbox, with a rule that matches nothing (`stop` action): created, read back, replaced by two rules and turned off (`previous` returned), undone with the call given, deleted; the account is back to no filter. Moving, forwarding, rejecting and discarding were not tried.
+
+### Not checked on the real server yet
+- The four tools of group 4. There is no tool yet to remove a subdomain or an alias (level 2): their undo is done in cPanel.
+
+### Tests
+- `test/domains-writes.test.mjs`, 6 new tests (fake cPanel keeping redirects, subdomains and aliases): exact parameters; create, replace, delete and undo; always-asked cases; loops and bad values; previous redirect put back after a failure; folders refused or asked; connector's domain and folder; limited workspace; alias by UAPI, by API 2, refused by API 2. `test/email-writes.test.mjs`: state kept and undo with `enabled`. 151 tests.
+
 ## 0.36.0 — 2026-12-23
 
 Level 1, group 3 of the planning document (second part): email filters and mailing list privacy. Group 3 is now complete in code.

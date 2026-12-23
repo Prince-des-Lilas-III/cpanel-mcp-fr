@@ -14,7 +14,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CpanelError } from "./cpanel.js";
 import { connectorConflicts, type ConnectorTarget } from "./connector.js";
-import { apacheHandlers, apacheMimeTypes, asList, resolvePath, type Context } from "./tools.js";
+import { apacheHandlers, apacheMimeTypes, asList, collectDomains, formatRedirect, resolvePath, type Context } from "./tools.js";
 import { listOutbox } from "./outbox.js";
 import { scrub } from "./secrets.js";
 import { branchOff } from "./rights.js";
@@ -1044,7 +1044,7 @@ const describeFilter = (d: FilterDef | null, raw?: any) => d
   ? `si ${d.rules.map((r, i) => `${r.field} ${r.match} « ${r.value} »${i < d.rules.length - 1 ? ` ${r.join === "or" ? "ou" : "et"}` : ""}`).join(" ")} → ${d.actions.map((a) => `${a.action}${a.target ? ` ${a.target}` : ""}`).join(", ")}`
   : `réglage que cet outil ne sait pas écrire (${JSON.stringify(raw?.actions ?? []).slice(0, 200)})`;
 const filterUndoArgs = (name: string, address: string | undefined, d: FilterDef, enabled?: boolean) =>
-  `email_filters_set avec filter_name = "${name}"${address ? `, address = "${address}"` : ""}, rules = ${JSON.stringify(d.rules)}, actions = ${JSON.stringify(d.actions)}${enabled === false ? ", enabled = false" : ""}`;
+  `email_filters_set avec filter_name = "${name}"${address ? `, address = "${address}"` : ""}, rules = ${JSON.stringify(d.rules)}, actions = ${JSON.stringify(d.actions)}${enabled === undefined ? "" : `, enabled = ${enabled}`}`;
 
 function filterParams(ctx: Context, name: string, address: string | undefined, d: FilterDef): Record<string, string> {
   const p: Record<string, string> = { filtername: name };
@@ -1075,7 +1075,7 @@ WRITE_TOOLS.push(
       address: ADDRESS.optional().describe("Mailbox of the account; empty = filter of the whole account"),
       rules: z.array(RULE).min(1).max(10).describe("Conditions, checked in order"),
       actions: z.array(ACTION).min(1).max(5).describe("What to do with matching messages"),
-      enabled: z.boolean().optional().describe("Active or not (default: active, or kept)"),
+      enabled: z.boolean().optional().describe("Active or not (default: active for a new filter, unchanged for an existing one)"),
     },
     requires: "email_filters_list",
     async preview(ctx, { filter_name, address, rules, actions, enabled }) {
@@ -1102,7 +1102,7 @@ WRITE_TOOLS.push(
       const discards = (actions as FilterDef["actions"]).some((a) => a.action === "discard");
       return {
         summary: `${before ? "Modifier" : "Créer"} le filtre « ${filter_name} » (${address ?? "tout le compte"})`,
-        details: [`Avant : ${before ? describeFilter(before.def, before.raw) : "aucun filtre de ce nom"}`, `Après : ${describeFilter(def)}${enabled === false ? " (désactivé)" : ""}`],
+        details: [`Avant : ${before ? describeFilter(before.def, before.raw) + (before.enabled === false ? " (désactivé)" : "") : "aucun filtre de ce nom"}`, `Après : ${describeFilter(def)}${(enabled ?? before?.enabled) === false ? " (désactivé)" : ""}`],
         undo: before ? (before.def ? filterUndoArgs(filter_name, address, before.def, before.enabled) : "remettre l'ancien filtre dans cPanel (il contient un réglage que cet outil ne sait pas écrire)") : `email_filters_delete avec filter_name = "${filter_name}"${address ? ` et address = "${address}"` : ""}`,
         target: { text: `filtre « ${filter_name} » ${address ?? "compte"}` },
         ...(discards ? { alwaysAsk: "les messages qui correspondent seront supprimés sans être lus" }
@@ -1115,7 +1115,8 @@ WRITE_TOOLS.push(
       if (before) p.oldfiltername = filter_name;
       await ctx.client.uapi("Email", "store_filter", p);
       const scope = { filtername: filter_name, ...(address ? { account: address } : {}) };
-      if (enabled === false) await ctx.client.uapi("Email", "disable_filter", scope);
+      // cPanel turns a filter back on when it stores it: not given = the state it had.
+      if ((enabled ?? before?.enabled) === false) await ctx.client.uapi("Email", "disable_filter", scope);
       else if (enabled === true && before?.enabled === false) await ctx.client.uapi("Email", "enable_filter", scope);
       const now = await filterOf(ctx, filter_name, address);
       return { filter: filter_name, scope: address ?? "account", now: now ? describeFilter(now.def, now.raw) : null, enabled: now?.enabled, ...(before ? { previous: before.def ?? before.raw } : {}) };
@@ -1180,3 +1181,259 @@ WRITE_TOOLS.push(
     },
   },
 );
+
+// ---------------------------------------------------------------- level 1, group 4: domains
+// Redirects (written by cPanel in the .htaccess of the domain's folder), subdomains and aliases.
+
+const REDIRECT_PATH = z.string().trim().max(500).regex(/^\/[^\s"'<>\\?#]*$/, "a path starting with /, e.g. /old-page (no ? # quotes or spaces)");
+/** Folders of the home that must never become a website. */
+const NOT_A_SITE = /^(mail|etc|ssl|logs|access-logs|tmp|perl5|cache|\.[^/]*)(\/|$)/;
+/** Names cPanel keeps for its own services. */
+const RESERVED_SUB = new Set(["www", "mail", "cpanel", "webmail", "webdisk", "whm", "ftp", "cpcontacts", "cpcalendars", "autodiscover", "autoconfig"]);
+
+interface RedirectDef { path: string; to: string; type: "permanent" | "temporary"; www: "both" | "without" | "only"; wildcard: boolean }
+
+const barePath = (p: string) => (p.replace(/\/+$/, "") || "/");
+/** The redirect of a domain for one path, as cPanel lists it (an entry for all domains is not the domain's own). */
+async function redirectOf(ctx: Context, domain: string, path: string): Promise<{ raw: any; def: RedirectDef | null } | null> {
+  const list = asList((await ctx.client.uapi("Mime", "list_redirects")).data);
+  const raw = list.find((r: any) => {
+    const d = String(r.domain ?? "").toLowerCase();
+    return (d === domain || d === `www.${domain}`) && barePath(String(r.sourceurl ?? r.src ?? "/") || "/") === barePath(path);
+  });
+  return raw ? { raw, def: redirectBack(raw) } : null;
+}
+/** A cPanel redirect in the tool's own words, or null when the tool could not write it back (hand-made rule…). */
+export function redirectBack(raw: any): RedirectDef | null {
+  const f = formatRedirect(raw);
+  const code = String(raw.statuscode ?? "");
+  if ((raw.kind && raw.kind !== "rewrite") || (code && !/^30[12]$/.test(code))) return null;
+  if (!REDIRECT_PATH.safeParse(f.path || "/").success || !/^https?:\/\//i.test(String(f.to ?? ""))) return null;
+  return {
+    path: f.path || "/", to: String(f.to), type: f.type.startsWith("permanent") ? "permanent" : "temporary",
+    www: /^www\./i.test(String(raw.domain ?? "")) ? "only" : Number(raw.matchwww) ? "both" : "without", wildcard: !!Number(raw.wildcard),
+  };
+}
+const describeRedirect = (d: RedirectDef) =>
+  `${d.path}${d.wildcard ? " et tout ce qu'il contient" : ""} → ${d.to} (${d.type === "permanent" ? "permanente, 301" : "temporaire, 302"}${d.www === "only" ? ", seulement avec www" : d.www === "without" ? ", seulement sans www" : ""})`;
+const redirectUndo = (domain: string, d: RedirectDef) =>
+  `domains_redirects_set avec domain = "${domain}", path = "${d.path}", to = "${d.to}", type = "${d.type}", www = "${d.www}", wildcard = ${d.wildcard}`;
+const redirectParams = (domain: string, d: RedirectDef) => ({
+  domain, src: d.path, redirect: d.to, type: d.type === "permanent" ? "permanent" : "temp",
+  redirect_wildcard: d.wildcard ? 1 : 0, redirect_www: d.www === "both" ? 0 : d.www === "without" ? 1 : 2,
+});
+async function rootOf(ctx: Context, domain: string): Promise<string | undefined> {
+  return (await collectDomains(ctx)).find((d) => d.domain.toLowerCase() === domain)?.document_root;
+}
+async function removeRedirect(ctx: Context, domain: string, raw: any) {
+  const docroot = raw.docroot ?? (await rootOf(ctx, domain));
+  await ctx.client.uapi("Mime", "delete_redirect", { domain: String(raw.domain), src: String(raw.sourceurl ?? raw.src ?? "/"), docroot });
+}
+
+/** Would a visitor sent to `to` be redirected again by the same rule? */
+export function redirectLoops(domain: string, d: Pick<RedirectDef, "path" | "to" | "www" | "wildcard">): boolean {
+  const u = new URL(d.to);
+  const host = u.hostname.toLowerCase();
+  const caught = [...(d.www !== "only" ? [domain] : []), ...(d.www !== "without" ? [`www.${domain}`] : [])];
+  if (!caught.includes(host)) return false;
+  const from = barePath(d.path), dest = barePath(u.pathname);
+  return dest === from || (d.wildcard && (from === "/" || dest.startsWith(from + "/")));
+}
+
+/** API 2 answers some refusals inside the data, with result 0 and a reason. */
+function api2Refusal(data: any): string | undefined {
+  const r = asList(data)[0] as any;
+  return r && (r.result === 0 || r.result === "0") ? String(r.reason ?? "refused by cPanel") : undefined;
+}
+
+WRITE_TOOLS.push(
+  {
+    name: "domains_redirects_set",
+    simple: true,
+    title: "Create or change a redirect",
+    description: "Redirects a path of a domain of the account to another address (301 or 302). Replaces the redirect of the same domain and path (the previous one is given to undo). Always asked: a destination outside the account's domains, and redirecting the home page or the whole site",
+    input: {
+      domain: DOMAIN.describe("Domain or subdomain of the account, without www"),
+      path: REDIRECT_PATH.default("/").describe("Path redirected, e.g. /old-page (default / = the home page only, or the whole site with wildcard)"),
+      to: z.string().trim().max(1000).regex(/^https?:\/\/[^\s"'<>\\]+$/i, "a full address, e.g. https://example.com/new-page").describe("Full destination address, http(s)://…"),
+      type: z.enum(["permanent", "temporary"]).default("temporary").describe("permanent = 301, kept in memory by browsers and hard to take back; temporary = 302"),
+      www: z.enum(["both", "without", "only"]).default("both").describe("both = with and without www; without = only without www; only = only with www"),
+      wildcard: z.boolean().default(false).describe("Also redirect everything below the path, to the same file name at the destination"),
+    },
+    requires: "domains_redirects_list",
+    async preview(ctx, args) {
+      const { domain } = args;
+      const def: RedirectDef = { path: args.path ?? "/", to: args.to, type: args.type ?? "temporary", www: args.www ?? "both", wildcard: args.wildcard ?? false };
+      const domains = await ownDomain(ctx, domain);
+      let u: URL;
+      try { u = new URL(def.to); } catch { throw refuse(`Not a valid address: ${def.to}`); }
+      if (u.username || u.password) throw refuse("The destination must not contain a user name or a password.");
+      if (redirectLoops(domain, def)) throw refuse(`${def.to} would be redirected again by this same rule: endless loop.`);
+      const before = await redirectOf(ctx, domain, def.path);
+      if (before && !before.def) throw refuse(`${domain}${def.path} already has a redirect this tool cannot write back (${before.raw.kind ?? "?"} ${before.raw.statuscode ?? ""}): change it in cPanel.`);
+      if (before?.def && describeRedirect(before.def) === describeRedirect(def)) throw refuse("This redirect already exists: nothing to change.");
+      const root = await rootOf(ctx, domain);
+      const host = u.hostname.toLowerCase().replace(/^www\./, "");
+      const why = [
+        ...(!domains.includes(host) ? [`envoie les visiteurs vers un site extérieur au compte (${u.hostname})`] : []),
+        ...(barePath(def.path) === "/" ? [def.wildcard ? `tout le site ${domain} ne sera plus affiché` : `la page d'accueil de ${domain} ne sera plus affichée`] : []),
+      ];
+      return {
+        summary: `${before ? "Modifier" : "Créer"} la redirection de ${domain}${def.path} vers ${def.to}`,
+        details: [`Avant : ${before?.def ? describeRedirect(before.def) : "aucune redirection sur ce chemin"}`, `Après : ${describeRedirect(def)}`,
+          ...(root ? [`cPanel l'écrit dans ${root}/.htaccess`] : []),
+          ...(def.type === "permanent" ? ["Permanente : les navigateurs la gardent en mémoire, même après son retrait"] : [])],
+        undo: before?.def ? redirectUndo(domain, before.def) : `domains_redirects_delete avec domain = "${domain}" et path = "${def.path}"`,
+        target: { domains: [domain], ...(root ? { paths: [`${root}/.htaccess`] } : {}) },
+        ...(why.length ? { alwaysAsk: why.join(" ; ") } : {}),
+      };
+    },
+    async run(ctx, args) {
+      const { domain } = args;
+      const def: RedirectDef = { path: args.path ?? "/", to: args.to, type: args.type ?? "temporary", www: args.www ?? "both", wildcard: args.wildcard ?? false };
+      const before = await redirectOf(ctx, domain, def.path);
+      // Checked again: with an approval, the redirect may have changed since the preview.
+      if (before && !before.def) throw refuse(`${domain}${def.path} already has a redirect this tool cannot write back: change it in cPanel.`);
+      if (before) await removeRedirect(ctx, domain, before.raw);
+      try { await ctx.client.uapi("Mime", "add_redirect", redirectParams(domain, def)); }
+      catch (e) {
+        if (!before?.def) throw e;
+        let back = "the previous redirect was put back";
+        try { await ctx.client.uapi("Mime", "add_redirect", redirectParams(domain, before.def)); }
+        catch { back = `the previous redirect could NOT be put back: ${redirectUndo(domain, before.def)}`; }
+        throw refuse(`${(e as Error).message} (${back})`);
+      }
+      const now = await redirectOf(ctx, domain, def.path);
+      if (!now) throw refuse("cPanel answered yes, but the redirect is not in its list. Check domains_redirects_list.");
+      return { domain, redirect: now.def ?? formatRedirect(now.raw), ...(before?.def ? { previous: before.def } : {}) };
+    },
+  },
+  {
+    name: "domains_redirects_delete",
+    simple: true,
+    title: "Delete a redirect",
+    description: "Removes the redirect of one path of a domain; the redirect removed is given to undo",
+    input: { domain: DOMAIN.describe("Domain or subdomain of the account, without www"), path: REDIRECT_PATH.default("/").describe("Path redirected, as domains_redirects_list shows it") },
+    requires: "domains_redirects_list",
+    async preview(ctx, { domain, path = "/" }) {
+      await ownDomain(ctx, domain);
+      const before = await redirectOf(ctx, domain, path);
+      if (!before) throw refuse(`No redirect on ${domain}${path}.`);
+      if (!before.def) throw refuse(`The redirect of ${domain}${path} was not made by cPanel in a form this tool can write back (${before.raw.kind ?? "?"} ${before.raw.statuscode ?? ""}): remove it in cPanel.`);
+      const root = before.raw.docroot ?? (await rootOf(ctx, domain));
+      return {
+        summary: `Supprimer la redirection de ${domain}${before.def.path} vers ${before.def.to}`,
+        details: [`Avant : ${describeRedirect(before.def)}`, "Après : le site répond lui-même sur ce chemin", ...(root ? [`cPanel la retire de ${root}/.htaccess`] : [])],
+        undo: redirectUndo(domain, before.def),
+        target: { domains: [domain], ...(root ? { paths: [`${root}/.htaccess`] } : {}) },
+      };
+    },
+    async run(ctx, { domain, path = "/" }) {
+      const before = await redirectOf(ctx, domain, path);
+      if (!before) throw refuse(`No redirect on ${domain}${path}.`);
+      if (!before.def) throw refuse(`The redirect of ${domain}${path} cannot be written back by this tool: remove it in cPanel.`);
+      await removeRedirect(ctx, domain, before.raw);
+      if (await redirectOf(ctx, domain, path)) throw refuse("cPanel answered yes, but the redirect is still in its list. Check domains_redirects_list.");
+      return { domain, path, deleted: true, previous: before.def };
+    },
+  },
+  {
+    name: "domains_subdomains_create",
+    simple: true,
+    title: "Create a subdomain",
+    description: "Creates a subdomain of a domain of the account, with the folder you give (never one chosen by cPanel). Always asked when that folder already exists and is not public yet. The certificate is not created",
+    input: {
+      name: z.string().trim().toLowerCase().max(200).regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/, "letters, digits and hyphens, e.g. blog").describe("Name before the domain, e.g. blog"),
+      parent_domain: DOMAIN.describe("Domain of the account it is created on, e.g. example.com"),
+      document_root: z.string().trim().min(1).max(1000).describe("Folder of the website, relative to your workspace; created if it does not exist"),
+    },
+    requires: "domains_list",
+    async preview(ctx, { name, parent_domain, document_root }) {
+      const p = await subdomainPlan(ctx, name, parent_domain, document_root);
+      const all = await collectDomains(ctx);
+      const roots = all.map((d) => d.document_root).filter(Boolean) as string[];
+      const shared = all.filter((d) => d.document_root === p.abs).map((d) => d.domain);
+      const isPublic = roots.some((r) => p.abs === r || p.abs.startsWith(r + "/"));
+      const info = await infoOf(ctx, p.abs);
+      if (info && info.type && !/^(dir|directory)$/.test(info.type)) throw refuse(`${p.abs} is a file, not a folder.`);
+      return {
+        summary: `Créer le sous-domaine ${p.full} (dossier ${p.abs})`,
+        details: [`Dossier : ${info ? "existe déjà, son contenu sera visible sur ce sous-domaine" : "créé par cPanel"}`,
+          ...(shared.length ? [`Même dossier que : ${shared.join(", ")} (même site affiché)`] : []),
+          "Certificat SSL : à créer ensuite"],
+        undo: `supprimer le sous-domaine ${p.full} dans cPanel, Domaines (domains_subdomains_delete n'existe pas encore) ; son dossier reste`,
+        target: { paths: [p.abs], recursive: true, domains: [p.full] },
+        ...(info && !isPublic ? { alwaysAsk: `rend public le contenu du dossier ${p.abs}, qui ne l'est pas aujourd'hui` } : {}),
+      };
+    },
+    async run(ctx, { name, parent_domain, document_root }) {
+      const p = await subdomainPlan(ctx, name, parent_domain, document_root);
+      await ctx.client.uapi("SubDomain", "addsubdomain", { domain: p.label, rootdomain: p.root, dir: p.abs.slice(homeDir(ctx).length), disallowdot: 0 });
+      const now = (await collectDomains(ctx)).find((d) => d.domain.toLowerCase() === p.full);
+      if (!now) throw refuse(`cPanel answered yes, but ${p.full} is not in its list. Check domains_list.`);
+      return {
+        created: p.full, document_root: now.document_root,
+        ...(now.document_root && now.document_root !== p.abs ? { warning: `cPanel used another folder than the one asked (${p.abs})` } : {}),
+        next: "No SSL certificate yet: https:// will show a warning until one is issued.",
+      };
+    },
+  },
+  {
+    name: "domains_aliases_create",
+    simple: true,
+    title: "Add an alias domain",
+    description: "Adds a domain that shows the same website as the main domain of the account (parked domain). The domain must be yours and already point to this server, or cPanel refuses it",
+    input: { domain: DOMAIN.describe("Domain to add, without www") },
+    requires: "domains_list",
+    async preview(ctx, { domain }) {
+      const main = await aliasMain(ctx, domain);
+      const root = await rootOf(ctx, main);
+      return {
+        summary: `Ajouter le domaine alias ${domain}`,
+        details: [`Affichera le même site que ${main}${root ? ` (${root})` : ""}`, "Le domaine doit déjà pointer vers ce serveur, sinon cPanel refuse"],
+        undo: `retirer l'alias ${domain} dans cPanel, Domaines (domains_aliases_delete n'existe pas encore)`,
+        target: { domains: [domain], ...(root ? { paths: [root] } : {}) },
+      };
+    },
+    async run(ctx, { domain }) {
+      const main = await aliasMain(ctx, domain);
+      try { await ctx.client.uapi("Park", "park", { domain }); }
+      catch (e) {
+        // UAPI has Park::park only on recent versions of cPanel: API 2 before.
+        if (!missingFunction(e) && !(e instanceof CpanelError && e.kind === "unavailable")) throw e;
+        const no = api2Refusal(await ctx.client.api2("Park", "park", { domain }));
+        if (no) throw refuse(`cPanel refused ${domain}: ${no}`);
+      }
+      if (!(await accountDomains(ctx)).includes(domain)) throw refuse(`cPanel answered yes, but ${domain} is not in its list. Check domains_list.`);
+      return { created: domain, shows_the_site_of: main, next: "No SSL certificate yet: https:// will show a warning until one is issued." };
+    },
+  },
+);
+
+/** Checks of a new subdomain; `label` and `root` are what cPanel expects (root = a real domain, never a subdomain). */
+async function subdomainPlan(ctx: Context, name: string, parent: string, folder: string) {
+  const d = (await ctx.client.uapi("DomainInfo", "list_domains")).data ?? {};
+  const all = await ownDomain(ctx, parent);
+  const full = `${name}.${parent}`;
+  if (full.length > 253) throw refuse("This name is too long.");
+  if (all.includes(full)) throw refuse(`${full} already exists on this account.`);
+  if (RESERVED_SUB.has(name.split(".")[0])) throw refuse(`"${name.split(".")[0]}" is kept by cPanel for its own services.`);
+  const real = [d.main_domain, ...asList(d.addon_domains), ...asList(d.parked_domains)].filter(Boolean).map((x: any) => String(x).toLowerCase());
+  const root = real.filter((r) => full.endsWith("." + r)).sort((a, b) => b.length - a.length)[0];
+  if (!root) throw refuse(`${parent} is not under a domain of this account.`);
+  const abs = resolvePath(ctx, folder);
+  const home = homeDir(ctx);
+  if (abs === home) throw refuse("The home folder itself cannot be a website: give a folder inside it.");
+  if (NOT_A_SITE.test(abs.slice(home.length + 1))) throw refuse(`${abs} is a private folder of the account (mail, keys, settings…): it cannot be a website.`);
+  return { full, label: full.slice(0, -(root.length + 1)), root, abs };
+}
+
+/** Checks of a new alias; returns the main domain. */
+async function aliasMain(ctx: Context, domain: string): Promise<string> {
+  const all = await accountDomains(ctx);
+  if (domain.startsWith("www.")) throw refuse("Give the domain without www: cPanel adds it.");
+  if (all.includes(domain)) throw refuse(`${domain} is already on this account.`);
+  const parent = all.find((x) => domain.endsWith("." + x));
+  if (parent) throw refuse(`${domain} is under ${parent}, already on this account: use domains_subdomains_create.`);
+  return String(all[0]);
+}

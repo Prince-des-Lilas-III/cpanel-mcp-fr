@@ -110,7 +110,8 @@ test("connections page and revocation", async () => {
 
 function git(cwd, ...args) { return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } }).trim(); }
 
-function repos(build = "require('fs').writeFileSync('built.txt','ok')") {
+const BUILD_OK = "const fs=require('fs');fs.mkdirSync('dist',{recursive:true});for(const f of ['server','mail','cli'])fs.writeFileSync('dist/'+f+'.js','export {};');fs.writeFileSync('built.txt','ok')";
+function repos(build = BUILD_OK) {
   const root = mkdtempSync(join(tmpdir(), "cpmcp-upd-"));
   const origin = join(root, "origin.git"), work = join(root, "work"), app = join(root, "app");
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", origin]);
@@ -169,6 +170,27 @@ test("update: a failed build goes back to the previous version, no restart; hand
   const c2 = await u.check();
   assert.deepEqual(c2.dirty, ["M CHANGELOG.md"]);
   assert.match(u.apply(c2.target) ?? "", /changed by hand/);
+});
+
+test("update: a version that builds but does not start is put back before the restart", async () => {
+  const r = repos();
+  // builds fine, but its code throws when loaded (e.g. a dependency needing a newer Node.js)
+  const bad = "const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/server.js','throw new Error(\\'needs a newer Node.js\\')');fs.writeFileSync('dist/mail.js','export {};');fs.writeFileSync('dist/cli.js','export {};')";
+  writeFileSync(join(r.work, "package.json"), JSON.stringify({ name: "x", version: "2.0.2", scripts: { build: `node -e "${bad}"` } }));
+  git(r.work, "commit", "-qam", "does not start"); git(r.work, "push", "-q", "origin", "HEAD:main");
+  let restarts = 0;
+  const u = new Updater(r.app, r.stateDir, () => restarts++);
+  const before = git(r.app, "rev-parse", "HEAD");
+  const c = await u.check();
+  assert.equal(u.apply(c.target), undefined);
+  for (let i = 0; i < 150 && u.job().state === "running"; i++) await new Promise((x) => setTimeout(x, 200));
+  const job = u.job();
+  assert.equal(job.state, "failed");
+  const chk = job.steps.find((x) => x.step === "check: the new version starts");
+  assert.equal(chk?.ok, false);
+  assert.match(chk.output, /needs a newer Node/);
+  assert.equal(git(r.app, "rev-parse", "HEAD"), before, "previous version back");
+  assert.equal(restarts, 0, "never restarted on a version that does not start");
 });
 
 test("CHANGELOG shown before an update: Markdown rendered, nothing injectable", async () => {
@@ -254,11 +276,11 @@ test("update progress bar: weighted steps, running step, done = 100 %, failed sh
   assert.equal(start.steps[0].state, "running");
   assert.ok(start.percent >= 0 && start.percent < 5);
   const npm = updateProgress({ ...base, state: "running", steps: [ok("git: same commit as shown?"), ok("git: put back the files npm rewrites"), ok("git: install the version")], current: "npm install" });
-  assert.deepEqual(npm.steps.map((x) => x.state), ["done", "done", "done", "running", "waiting", "waiting"]);
+  assert.deepEqual(npm.steps.map((x) => x.state), ["done", "done", "done", "running", "waiting", "waiting", "waiting"]);
   assert.ok(npm.percent > 15 && npm.percent < 50, String(npm.percent));
   const build = updateProgress({ ...base, state: "running", steps: [ok("git: same commit as shown?"), ok("git: put back the files npm rewrites"), ok("git: install the version"), ok("npm install")], current: "build" });
   assert.ok(build.percent > npm.percent && build.percent < 100);
-  const done = updateProgress({ ...base, state: "done", steps: ["git: same commit as shown?", "git: put back the files npm rewrites", "git: install the version", "npm install", "build"].map(ok) });
+  const done = updateProgress({ ...base, state: "done", steps: ["git: same commit as shown?", "git: put back the files npm rewrites", "git: install the version", "npm install", "build", "check: the new version starts"].map(ok) });
   assert.equal(done.percent, 100);
   assert.ok(done.steps.every((x) => x.state === "done"));
   const failed = updateProgress({ ...base, state: "failed", steps: [ok("git: same commit as shown?"), ok("git: put back the files npm rewrites"), ok("git: install the version"), { step: "npm install", ok: false, output: "E" }] });

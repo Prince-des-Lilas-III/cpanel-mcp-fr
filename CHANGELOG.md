@@ -3,6 +3,16 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.31.2 — 2026-12-23
+
+### Security
+- `domutils` (pulled by `html-to-text` → `htmlparser2`, used to turn HTML e-mails into text) forced to 4.1.2 with `overrides`: fixes GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr (high), GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp (moderate) — slow or crashing parsing of deeply nested HTML. `npm audit`: 0 vulnerabilities.
+- HTML e-mails: size capped (2 MB) and, if the converter gives up on a hostile message (thousands of nested levels), a rough text conversion is used instead of failing.
+- Requires Node.js 20.19 or newer (`engines`), as the fixed `domutils` does.
+
+### Added
+- Panel › Update: new step "Essai de démarrage de la nouvelle version" after the build: the new code and its dependencies are loaded with the Node.js that runs the connector; a version that would not start is put back before the restart.
+
 ## 0.31.1 — 2026-12-23
 
 ### Fixed

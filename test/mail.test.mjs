@@ -194,3 +194,14 @@ test("attachments_get: saves the file, never escapes the folder, no overwrite", 
   const badPart = await call("email_attachments_get", { address: "contact@example.com", uid: 11, part: "../2" });
   assert.ok(badPart.error);
 });
+
+test("hostile HTML (thousands of nested levels) is still turned into text, without stopping", async () => {
+  const mail = await import("../dist/mail.js");
+  const strip = mail.__test?.stripHtml;
+  if (!strip) return; // helper not exposed in this build
+  const deep = "<div>".repeat(20000) + "Bonjour" + "</div>".repeat(20000);
+  const t0 = Date.now();
+  assert.match(strip(deep), /Bonjour/);
+  assert.ok(Date.now() - t0 < 3000);
+  assert.match(strip("<p>Salut <b>toi</b></p>"), /Salut toi/);
+});

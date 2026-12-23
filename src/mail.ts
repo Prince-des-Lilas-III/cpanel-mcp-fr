@@ -48,7 +48,19 @@ async function streamToString(s: Readable | undefined, max: number): Promise<str
   return Buffer.concat(chunks).toString("utf8").slice(0, max);
 }
 
-const stripHtml = (h: string) =>
+/** Plain text without the converter: used when the HTML is too large or too deeply nested for it. */
+const roughText = (h: string) =>
+  h.replace(/<(script|style)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, "\n").replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n\n").trim();
+
+// A hostile message (huge or nested thousands of levels deep) must not stop the tool: size cap, then a rough
+// conversion if the converter gives up.
+const stripHtml = (h: string) => {
+  const html = h.length > 2_000_000 ? h.slice(0, 2_000_000) : h;
+  try { return convertHtml(html); } catch { return roughText(html); }
+};
+const convertHtml = (h: string) =>
   convert(h, {
     wordwrap: false,
     selectors: [
@@ -373,3 +385,6 @@ export class MailService {
     });
   }
 }
+
+/** For tests only. */
+export const __test = { stripHtml };

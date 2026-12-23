@@ -185,7 +185,8 @@ export const UPDATE_STEPS: { step: string; weight: number; label: string }[] = [
   { step: "git: put back the files npm rewrites", weight: 3, label: "Préparation des fichiers" },
   { step: "git: install the version", weight: 8, label: "Installation du code" },
   { step: "npm install", weight: 55, label: "Installation des dépendances" },
-  { step: "build", weight: 25, label: "Compilation" },
+  { step: "build", weight: 22, label: "Compilation" },
+  { step: "check: the new version starts", weight: 3, label: "Essai de démarrage de la nouvelle version" },
   { step: "restart", weight: 5, label: "Redémarrage du connecteur" },
 ];
 
@@ -307,7 +308,10 @@ export class Updater {
       (await step("git: put back the files npm rewrites", "git", ["checkout", "--", ...GENERATED])) &&
       (await step("git: install the version", "git", ["merge", "--ff-only", job.to])) &&
       (await step("npm install", npmBin(), ["install", "--include=dev", "--no-audit", "--no-fund", "--loglevel=error"])) &&
-      (await step("build", npmBin(), ["run", "build", "--silent"]));
+      (await step("build", npmBin(), ["run", "build", "--silent"])) &&
+      // Loads the new code and its dependencies with the Node.js that runs the connector: a version that would not
+      // start (e.g. a dependency needing a newer Node.js) is put back before the restart.
+      (await step("check: the new version starts", process.execPath, ["--input-type=module", "-e", "await import('./dist/server.js'); await import('./dist/mail.js'); await import('./dist/cli.js');"]));
     if (!ok) {
       // Back to the previous version (code of the connector only), rebuilt.
       if (job.steps.some((s) => s.step === "git: install the version" && s.ok)) {

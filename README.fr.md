@@ -487,7 +487,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 
 ### 1. Vérifier les prérequis
 
-- **Node.js 18 ou plus récent** sur l'ordinateur où tourne votre client MCP. Vérifiez avec `node -v` dans un terminal ; sinon, installez-le depuis [nodejs.org](https://nodejs.org).
+- **Node.js 20.19 ou plus récent** (ou 22.12 ou plus récent) sur l'ordinateur où tourne votre client MCP. Vérifiez avec `node -v` dans un terminal ; sinon, installez-le depuis [nodejs.org](https://nodejs.org).
 - **Un accès réseau à votre cPanel** sur le port **2083** (HTTPS). Certains réseaux d'entreprise ou d'école bloquent ce port : si vous ne pouvez pas ouvrir `https://votre-serveur:2083` dans un navigateur depuis cet ordinateur, le serveur MCP n'y arrivera pas non plus.
 
 ### 2. Trouver le nom d'hôte et le nom d'utilisateur

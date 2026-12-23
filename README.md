@@ -489,7 +489,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 
 ### 1. Check the prerequisites
 
-- **Node.js 18 or later** on the computer that runs your MCP client. Check with `node -v` in a terminal; install it from [nodejs.org](https://nodejs.org) if needed.
+- **Node.js 20.19 or later** (or 22.12 or later) on the computer that runs your MCP client. Check with `node -v` in a terminal; install it from [nodejs.org](https://nodejs.org) if needed.
 - **Network access to your cPanel** on port **2083** (HTTPS). Some company or school networks block this port: if you cannot open `https://your-server:2083` in a browser from that computer, the server will not reach it either.
 
 ### 2. Find your host name and user name

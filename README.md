@@ -105,16 +105,16 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── files_list ................... path, show_hidden: directory listing; hidden files skipped by default, sensitive entries always hidden
 │   ├── files_read ................... path, start_line, lines, search, around, max_matches: reads a text file: whole (size-limited), some lines (start_line + lines), or only the lines around a text (search); partial reads accept files up to 2 MB. Sensitive files always refused
 │   ├── files_info_get ............... path: file or folder info: type, size, permissions, owner, last change (overall usage: account_disk_get)
-│   ├── files_folder_create .......... [v2] path: creates a folder
-│   ├── files_create ................. [v2] path, content: creates a text file (never overwrites)
+│   ├── files_folder_create .......... [v2] path*: creates a folder (parent must exist; refused if the name is taken). Done (0.31.0)
+│   ├── files_create ................. [v2] path*, content: creates a text file, 64 KB at most (never overwrites). Done (0.31.0)
 │   ├── files_modify ................. [v2] path, content, expected_sha256: replaces a text file's content; refused if the file changed since it was read (expected_sha256)
 │   ├── files_import ................. [v2] file, to_folder, overwrite: imports a file from the local outbox folder to the account
-│   ├── files_rename ................. [v2] path, to: renames or moves a file or folder
-│   ├── files_permissions_set ........ [v2] path, mode, confirm: changes permissions (e.g. 644, 755); refuses 777 and world-writable unless confirmed
+│   ├── files_rename ................. [v2] path*, new_name*: renames a file or folder in the same folder (refused if taken; moving: files_move, level 2). Done (0.31.0)
+│   ├── files_permissions_set ........ [v2] path*, mode*: changes permissions (e.g. 644, 755); writable by everyone (777, 666…) and special bits always refused. Done (0.31.0)
 │   ├── files_delete ................. [v2] path, confirm: moves a file or folder to cPanel's trash; never a permanent deletion
 │   ├── trash
 │   │   ├── files_trash_list ......... File Manager trash: name, size, deletion date, original path when cPanel recorded it
-│   │   └── files_trash_restore ...... [v2] name: restores an item from the trash to its original place
+│   │   └── files_trash_restore ...... [v2] path*: puts a trashed item back at its original path (refused if something is there). Done (0.31.0)
 │   ├── archives
 │   │   ├── files_archives_create .... [v2] paths, archive, format: copies files or folders into a compressed archive on the account; never overwrites an archive
 │   │   ├── files_archives_extract ... [v2] archive, to_folder, overwrite: extracts an archive into a folder; refuses to overwrite files unless confirmed
@@ -122,7 +122,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── indexes
 │   │   ├── files_indexes_list ....... dir: setting of each sub-folder: inherited, standard, fancy or disabled
 │   │   ├── files_indexes_get ........ dir: setting of one folder
-│   │   └── files_indexes_set ........ [v2] dir, type: changes a folder's setting
+│   │   └── files_indexes_set ........ [v2] dir*, indexing* (inherit, standard, fancy, disabled): changes a folder's setting. Done (0.31.0)
 │   ├── files_search ................. path, name, extension, content, max_depth, max_results, show_hidden: search by name (wildcards), extension or content, with depth, result, read and time limits; denied files never listed nor read
 │   └── files_compare ................ path_a, path_b, context: differences between two text files (unified diff); sensitive files refused
 ├── ftp
@@ -852,7 +852,7 @@ Tools that change the account are only offered with `"write": { "enabled": true 
 
 An action touching the connector itself says so in the same confirmation (and stays refused with `connector_protection.ask = false`). Every action — asked, approved, refused, done or failed — is written to `history.log` (mode 600, no password or token); `history_changes_list` shows it.
 
-First tool: `cron_email_set`. The others come in small groups, in the order of the planning document.
+First tool: `cron_email_set`. Since 0.31.0, the file tools of level 1: `files_folder_create`, `files_create`, `files_rename`, `files_trash_restore`, `files_indexes_set`, `files_permissions_set` — paths start from the assistant's working folder, nothing is ever overwritten, world-writable permissions are refused. The others come in small groups, in the order of the planning document.
 
 Common base for the next tools (0.28.0):
 

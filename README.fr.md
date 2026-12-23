@@ -103,16 +103,16 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── files_list ................... path, show_hidden : Contenu d'un dossier ; fichiers cachés ignorés par défaut, entrées sensibles toujours masquées
 │   ├── files_read ................... path, start_line, lines, search, around, max_matches : Lit un fichier texte : en entier (taille limitée), seulement certaines lignes (start_line + lines), ou seulement les lignes autour d'un texte (search). Les lectures partielles acceptent des fichiers plus gros (2 Mo), seule la partie demandée est renvoyée. Fichiers sensibles toujours refusés
 │   ├── files_info_get ............... path : Infos d'un fichier ou dossier : type, taille, droits, propriétaire, dernière modification (occupation globale : account_disk_get)
-│   ├── files_folder_create .......... [v2] path : Crée un dossier
-│   ├── files_create ................. [v2] path, content : Crée un fichier texte (refuse d'écraser un fichier existant)
+│   ├── files_folder_create .......... [v2] path* : Crée un dossier (le dossier parent doit exister ; refusé si le nom est pris). Fait (0.31.0)
+│   ├── files_create ................. [v2] path*, content : Crée un fichier texte de 64 Ko au plus (n'écrase jamais un fichier existant). Fait (0.31.0)
 │   ├── files_modify ................. [v2] path, content, expected_sha256 : Remplace le contenu d'un fichier texte ; refuse si le fichier a changé depuis la lecture (empreinte expected_sha256)
 │   ├── files_import ................. [v2] file, to_folder, overwrite : Importe un fichier du dossier d'envoi local (outbox) vers le compte
-│   ├── files_rename ................. [v2] path, to : Renomme ou déplace un fichier ou un dossier
-│   ├── files_permissions_set ........ [v2] path, mode, confirm : Change les droits (ex. 644, 755) ; refuse 777 et les droits d'écriture pour tous sauf confirmation
+│   ├── files_rename ................. [v2] path*, new_name* : Renomme un fichier ou un dossier dans le même dossier (refusé si le nom est pris ; déplacer : files_move, niveau 2). Fait (0.31.0)
+│   ├── files_permissions_set ........ [v2] path*, mode* : Change les droits (ex. 644, 755) ; l'écriture pour tous (777, 666…) et les bits spéciaux sont toujours refusés. Fait (0.31.0)
 │   ├── files_delete ................. [v2] path, confirm : Met un fichier ou dossier à la corbeille de cPanel ; jamais de suppression définitive
 │   ├── trash
 │   │   ├── files_trash_list ......... Contenu de la corbeille du gestionnaire de fichiers : nom, taille, date de suppression, chemin d'origine quand cPanel l'a noté
-│   │   └── files_trash_restore ...... [v2] name : Restaure un élément de la corbeille à son emplacement d'origine
+│   │   └── files_trash_restore ...... [v2] path* : Remet un élément de la corbeille à son emplacement d'origine (refusé si quelque chose s'y trouve). Fait (0.31.0)
 │   ├── archives
 │   │   ├── files_archives_create .... [v2] paths, archive, format : Copie des fichiers ou dossiers dans une archive compressée sur le compte ; n'écrase jamais une archive existante
 │   │   ├── files_archives_extract ... [v2] archive, to_folder, overwrite : Extrait une archive dans un dossier ; refuse d'écraser des fichiers existants sauf confirmation
@@ -120,7 +120,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── indexes
 │   │   ├── files_indexes_list ....... dir : Réglage de chaque sous-dossier : hérité, standard, détaillé ou désactivé
 │   │   ├── files_indexes_get ........ dir : Réglage d'un dossier
-│   │   └── files_indexes_set ........ [v2] dir, type : Change le réglage d'un dossier
+│   │   └── files_indexes_set ........ [v2] dir*, indexing* (inherit, standard, fancy, disabled) : Change le réglage d'un dossier. Fait (0.31.0)
 │   ├── files_search ................. path, name, extension, content, max_depth, max_results, show_hidden : Recherche par nom (jokers * et ?), extension ou contenu, dans un dossier et ses sous-dossiers ; limites de profondeur, de résultats, de fichiers lus et de temps ; fichiers bloqués jamais listés ni lus
 │   └── files_compare ................ path_a, path_b, context : Différences entre deux fichiers texte (format diff unifié) ; fichiers sensibles refusés
 ├── ftp
@@ -850,7 +850,7 @@ Les outils qui modifient le compte ne sont proposés qu'avec `"write": { "enable
 
 Une action qui touche le connecteur lui-même le signale dans la même confirmation (et reste refusée avec `connector_protection.ask = false`). Chaque action — demandée, autorisée, refusée, faite ou échouée — est notée dans `history.log` (droits 600, sans mot de passe ni jeton) ; `history_changes_list` l'affiche.
 
-Premier outil : `cron_email_set`. Les autres arrivent par petits groupes, dans l'ordre du document de planification.
+Premier outil : `cron_email_set`. Depuis la 0.31.0, les outils de fichiers du niveau 1 : `files_folder_create`, `files_create`, `files_rename`, `files_trash_restore`, `files_indexes_set`, `files_permissions_set` — les chemins partent du dossier de travail de l'assistant, rien n'est jamais écrasé, l'écriture pour tous est refusée. Les autres arrivent par petits groupes, dans l'ordre du document de planification.
 
 Socle commun des prochains outils (0.28.0) :
 

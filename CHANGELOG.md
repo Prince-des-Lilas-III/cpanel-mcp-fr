@@ -3,6 +3,19 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.31.0 — 2026-12-23
+
+Level 1, group 1 of the planning document: file write tools (each action approved by the user, written to the history, refused before asking when outside the working folder or touching the connector).
+
+### Added
+- `files_folder_create` (path*): creates a folder; its parent must exist; refused if the name is taken.
+- `files_create` (path*, content): creates a text file of 64 KB at most; never overwrites (checked before asking and again just before writing).
+- `files_rename` (path*, new_name*): renames in the same folder; refused if the new name is taken; undo given. Uses `Fileman::rename_file`, or API2 `fileop` on older cPanel.
+- `files_trash_restore` (path*): puts a trashed item back at its original path (`Fileman::restore_from_trash`); refused if something is there.
+- `files_indexes_set` (dir*, indexing*): inherit, standard, fancy or disabled, with before / after and undo.
+- `files_permissions_set` (path*, mode*): three octal digits; writable by everyone (777, 666, 757…) and special bits always refused; warns when the owner would lose access; undo gives the previous mode.
+- Blocked names (deny list, connector's files) stay unreachable for these tools; each has its own branch switch in the panel.
+
 ## 0.30.2 — 2026-12-23
 
 ### Fixed

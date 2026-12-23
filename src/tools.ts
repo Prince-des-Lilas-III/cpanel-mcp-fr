@@ -177,7 +177,7 @@ async function readErrorLog(ctx: Context, log: "error" | "suexec", { domain, max
 }
 
 /** Resolve a user path (relative paths start from the workspace) and refuse anything outside it or denied. */
-function resolvePath(ctx: Context, input: string): string {
+export function resolvePath(ctx: Context, input: string): string {
   const home = (ctx.home ?? `/home/${ctx.cfg.username}`).replace(/\/$/, "");
   const abs = absFromWorkspace(ctx, input);
   if (abs !== home && !abs.startsWith(home + "/")) {

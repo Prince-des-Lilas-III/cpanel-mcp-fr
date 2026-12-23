@@ -14,7 +14,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CpanelError } from "./cpanel.js";
 import { connectorConflicts, type ConnectorTarget } from "./connector.js";
-import { asList, type Context } from "./tools.js";
+import { asList, resolvePath, type Context } from "./tools.js";
 import { listOutbox } from "./outbox.js";
 import { scrub } from "./secrets.js";
 import { branchOff } from "./rights.js";
@@ -290,3 +290,172 @@ export const WRITE_TOOLS: WriteToolDef[] = [
     },
   },
 ];
+
+// ---------------------------------------------------------------- level 1, group 1: files
+
+/** File or folder information, or null if it does not exist. */
+async function infoOf(ctx: Context, abs: string): Promise<any | null> {
+  try { return (await ctx.client.uapi("Fileman", "get_file_information", { path: abs, include_permissions: 1 })).data ?? null; }
+  catch (e) { if (e instanceof CpanelError && /exist|no such|not found|aucun|introuvable/i.test(e.message)) return null; throw e; }
+}
+const refuse = (m: string) => new CpanelError(m, "api");
+const NAME = z.string().trim().min(1).max(255).refine((n) => !/[\/\0]/.test(n) && n !== "." && n !== "..", "a name, without / ");
+const modeOf = (info: any) => String(info?.nicemode ?? info?.mode ?? "").replace(/^0*(?=\d{3})/, "") || "?";
+
+/** Is a UAPI function missing on this server (old cPanel)? */
+const missingFunction = (e: unknown) => e instanceof CpanelError && /Unknown (app|function)|Failed to load|not (a )?valid function|unknown method/i.test(e.message);
+
+WRITE_TOOLS.push(
+  {
+    name: "files_folder_create",
+    title: "Create a folder",
+    description: "Creates a folder (its parent must exist); refused if something already has that name",
+    input: { path: z.string().min(1).max(1000).describe("Folder to create, relative to your workspace (see workspace_info_get)") },
+    requires: "files_list",
+    async preview(ctx, { path }) {
+      const abs = resolvePath(ctx, path);
+      if (await infoOf(ctx, abs)) throw refuse(`Something already exists at ${abs}: nothing done.`);
+      const parent = abs.slice(0, abs.lastIndexOf("/")) || "/";
+      if (!(await infoOf(ctx, parent))) throw refuse(`The parent folder does not exist: ${parent}.`);
+      return { summary: `Créer le dossier ${abs}`, details: [`Dans : ${parent}`], undo: "Supprimer ce dossier vide (gestionnaire de fichiers, ou files_delete quand il existera)", target: { paths: [abs] } };
+    },
+    async run(ctx, { path }) {
+      const abs = resolvePath(ctx, path);
+      const parent = abs.slice(0, abs.lastIndexOf("/")) || "/";
+      await ctx.client.api2("Fileman", "mkdir", { path: parent, name: abs.slice(abs.lastIndexOf("/") + 1) });
+      return { created: abs, exists: !!(await infoOf(ctx, abs)) };
+    },
+  },
+  {
+    name: "files_create",
+    title: "Create a text file",
+    description: "Creates a new text file with the given content (64 KB at most); never overwrites an existing file",
+    input: {
+      path: z.string().min(1).max(1000).describe("New file, relative to your workspace"),
+      content: z.string().max(65536).default("").describe("Text of the file (UTF-8)"),
+    },
+    requires: "files_list",
+    async preview(ctx, { path, content }) {
+      const abs = resolvePath(ctx, path);
+      if (await infoOf(ctx, abs)) throw refuse(`A file already exists at ${abs}: it is never overwritten.`);
+      const dir = abs.slice(0, abs.lastIndexOf("/")) || "/";
+      if (!(await infoOf(ctx, dir))) throw refuse(`The folder does not exist: ${dir} (create it first with files_folder_create).`);
+      const text = String(content ?? "");
+      const lines = text.split("\n");
+      return {
+        summary: `Créer le fichier ${abs}`,
+        details: [`Taille : ${Buffer.byteLength(text)} octets, ${lines.length} ligne(s)`, ...(text ? [`Début : ${lines.slice(0, 3).join(" ⏎ ").slice(0, 160)}`] : ["Fichier vide"])],
+        undo: "Mettre ce fichier à la corbeille (gestionnaire de fichiers, ou files_delete quand il existera)",
+        target: { paths: [abs] },
+      };
+    },
+    async run(ctx, { path, content }) {
+      const abs = resolvePath(ctx, path);
+      if (await infoOf(ctx, abs)) throw refuse(`A file appeared at ${abs} meanwhile: nothing overwritten.`);
+      const i = abs.lastIndexOf("/");
+      await ctx.client.uapi("Fileman", "save_file_content", { dir: abs.slice(0, i) || "/", file: abs.slice(i + 1), content: String(content ?? ""), from_charset: "UTF-8", to_charset: "UTF-8", fallback: 0 });
+      const info = await infoOf(ctx, abs);
+      return { created: abs, size: info?.size };
+    },
+  },
+  {
+    name: "files_rename",
+    title: "Rename a file or folder",
+    description: "Renames a file or folder in the same folder; refused if the new name is taken",
+    input: {
+      path: z.string().min(1).max(1000).describe("File or folder, relative to your workspace"),
+      new_name: NAME.describe("New name only (same folder), e.g. old-index.php"),
+    },
+    requires: "files_list",
+    async preview(ctx, { path, new_name }) {
+      const abs = resolvePath(ctx, path);
+      const info = await infoOf(ctx, abs);
+      if (!info) throw refuse(`Nothing exists at ${abs}.`);
+      const dir = abs.slice(0, abs.lastIndexOf("/")) || "/";
+      const dest = resolvePath(ctx, `${dir}/${new_name}`);
+      if (await infoOf(ctx, dest)) throw refuse(`${dest} already exists: nothing renamed.`);
+      const oldName = abs.slice(abs.lastIndexOf("/") + 1);
+      return { summary: `Renommer ${abs} en ${new_name}`, details: [`Avant : ${abs}`, `Après : ${dest}`], undo: `files_rename avec path = "${dest}" et new_name = "${oldName}"`, target: { paths: [abs, dest] } };
+    },
+    async run(ctx, { path, new_name }) {
+      const abs = resolvePath(ctx, path);
+      const dir = abs.slice(0, abs.lastIndexOf("/")) || "/";
+      const dest = resolvePath(ctx, `${dir}/${new_name}`);
+      try { await ctx.client.uapi("Fileman", "rename_file", { source: abs, destination: dest }); }
+      catch (e) { if (!missingFunction(e)) throw e; await ctx.client.api2("Fileman", "fileop", { op: "rename", sourcefiles: abs, destfiles: dest, doubledecode: 0 }); }
+      return { renamed: abs, to: dest, exists: !!(await infoOf(ctx, dest)) };
+    },
+  },
+  {
+    name: "files_trash_restore",
+    title: "Restore a file from the trash",
+    description: "Puts a file or folder of the File Manager trash back where it was (see files_trash_list); refused if something is there now",
+    input: { path: z.string().min(1).max(1000).describe("Original path of the trashed file (original_path in files_trash_list), relative to your workspace") },
+    requires: "files_trash_list",
+    async preview(ctx, { path }) {
+      const abs = resolvePath(ctx, path);
+      if (await infoOf(ctx, abs)) throw refuse(`Something already exists at ${abs}: the trashed copy stays in the trash.`);
+      return { summary: `Remettre ${abs} depuis la corbeille`, details: [`Emplacement d'origine : ${abs}`], undo: "Le remettre à la corbeille (gestionnaire de fichiers)", target: { paths: [abs] } };
+    },
+    async run(ctx, { path }) {
+      const abs = resolvePath(ctx, path);
+      try { await ctx.client.uapi("Fileman", "restore_from_trash", { path: abs }); }
+      catch (e) { if (missingFunction(e)) throw refuse("This server's cPanel cannot restore from the trash through the API (Fileman::restore_from_trash missing): use the File Manager."); throw e; }
+      return { restored: abs, exists: !!(await infoOf(ctx, abs)) };
+    },
+  },
+  {
+    name: "files_indexes_set",
+    title: "Change the directory listing of a folder",
+    description: "Whether visitors see the list of files of a folder without an index page: inherit (as the parent), standard, fancy (with sizes and dates), disabled",
+    input: {
+      dir: z.string().min(1).max(1000).describe("Folder, relative to your workspace"),
+      indexing: z.enum(["inherit", "standard", "fancy", "disabled"]).describe("New setting"),
+    },
+    requires: "files_indexes_get",
+    async preview(ctx, { dir, indexing }) {
+      const abs = resolvePath(ctx, dir);
+      const d = (await ctx.client.uapi("DirectoryIndexes", "get_indexing", { dir: abs })).data;
+      const before = String((Array.isArray(d) ? d[0] : d)?.type ?? (Array.isArray(d) ? d[0] : d)?.state ?? "inherit");
+      const show = (t: string) => ({ inherit: "comme le dossier parent", standard: "liste simple", fancy: "liste détaillée", disabled: "aucune liste" } as Record<string, string>)[t] ?? t;
+      return {
+        summary: `Liste des fichiers de ${abs} : ${show(indexing)}`,
+        details: [`Avant : ${show(before)}`, `Après : ${show(indexing)}`, ...(indexing === "standard" || indexing === "fancy" ? ["Les visiteurs verront la liste des fichiers de ce dossier s'il n'a pas de page d'accueil."] : [])],
+        undo: `files_indexes_set avec dir = "${abs}" et indexing = "${before}"`,
+        target: { paths: [abs] },
+      };
+    },
+    async run(ctx, { dir, indexing }) {
+      const abs = resolvePath(ctx, dir);
+      await ctx.client.uapi("DirectoryIndexes", "set_indexing", { dir: abs, type: indexing });
+      return { dir: abs, indexing: (await ctx.client.uapi("DirectoryIndexes", "get_indexing", { dir: abs })).data };
+    },
+  },
+  {
+    name: "files_permissions_set",
+    title: "Change the permissions of a file or folder",
+    description: "Sets the permissions (e.g. 644 for a file, 755 for a folder); writable by everyone (777, 666…) and special bits are refused",
+    input: {
+      path: z.string().min(1).max(1000).describe("File or folder, relative to your workspace"),
+      mode: z.string().regex(/^[0-7]{3}$/, "three octal digits, e.g. 644").describe("New permissions, three octal digits"),
+    },
+    requires: "files_info_get",
+    async preview(ctx, { path, mode }) {
+      const abs = resolvePath(ctx, path);
+      const info = await infoOf(ctx, abs);
+      if (!info) throw refuse(`Nothing exists at ${abs}.`);
+      if ((parseInt(mode, 8) & 0o002) !== 0) throw refuse(`Refused: ${mode} lets everyone write this ${info.type === "dir" ? "folder" : "file"} (other users of the server, a compromised script). Use 644 for a file, 755 for a folder.`);
+      const before = modeOf(info);
+      const isDir = info.type === "dir";
+      const notes: string[] = [];
+      if (isDir && (parseInt(mode, 8) & 0o100) === 0) notes.push("Sans x pour le propriétaire, le site ne pourra plus entrer dans ce dossier.");
+      if (!isDir && (parseInt(mode, 8) & 0o400) === 0) notes.push("Sans lecture pour le propriétaire, le site ne pourra plus lire ce fichier.");
+      return { summary: `Droits de ${abs} : ${mode}`, details: [`Avant : ${before}`, `Après : ${mode}`, ...notes], undo: `files_permissions_set avec path = "${abs}" et mode = "${before}"`, target: { paths: [abs] } };
+    },
+    async run(ctx, { path, mode }) {
+      const abs = resolvePath(ctx, path);
+      await ctx.client.api2("Fileman", "fileop", { op: "chmod", metadata: mode, sourcefiles: abs, doubledecode: 0 });
+      return { path: abs, mode: modeOf(await infoOf(ctx, abs)) };
+    },
+  },
+);

@@ -12,7 +12,7 @@ import { branchOf, expandToolsets, toolsetAllows } from "./toolsets.js";
 import { homeDir, workspaceOf } from "./workspace.js";
 import { branchOff } from "./rights.js";
 
-export const VERSION = "0.30.2";
+export const VERSION = "0.31.0";
 const MAX_OUTPUT = 60_000;
 
 // ---------------------------------------------------------------- pagination of long results

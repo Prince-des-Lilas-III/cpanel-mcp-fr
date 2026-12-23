@@ -25,4 +25,4 @@ Pour le DNS, chaque modification passera par `DNS::mass_edit_zone` avec le numé
 
 En mode distant, les accords passent par une page du connecteur protégée par le mot de passe du propriétaire (l'IA rappelle l'outil avec le numéro d'accord) : c'est déjà ainsi que fonctionnent les outils d'écriture et le terminal.
 
-Autres pistes : créer des sous-domaines, bases, utilisateurs MySQL et certificats ; profils d'hébergeurs (o2switch en premier).
+Autres pistes : créer des bases, utilisateurs MySQL et certificats ; profils d'hébergeurs (o2switch en premier).

@@ -25,4 +25,4 @@ For DNS, every change will go through `DNS::mass_edit_zone` with the zone's curr
 
 In remote mode, approvals go through a page of the connector protected by the owner password (the AI calls again with the approval id); this is how the write tools and the terminal already work there.
 
-Other ideas: create subdomains, databases, MySQL users and certificates; host profiles (o2switch first).
+Other ideas: create databases, MySQL users and certificates; host profiles (o2switch first).

@@ -18,18 +18,18 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── domains_get .................. domain: settings of one domain: type, document root, SSL certificate, redirect, domains sharing its folder
 │   ├── domains_root_set ............. [v2] domain, document_root, confirm: changes the document root of a subdomain or addon domain
 │   ├── subdomains
-│   │   ├── domains_subdomains_create ... [v2] name, parent_domain, document_root: creates a subdomain; the document root is always the one given, never cPanel's suggestion
+│   │   ├── domains_subdomains_create ... [v2] name*, parent_domain*, document_root*: creates a subdomain; the document root is always the one given, never cPanel's suggestion; private folders refused; an existing folder that is not public yet is always asked; no SSL certificate created. Done (0.37.0)
 │   │   └── domains_subdomains_delete ... [v2] subdomain, confirm: deletes a subdomain (its folder is kept)
 │   ├── redirects
 │   │   ├── domains_redirects_list ... redirects: source domain and path, destination, permanent (301) or temporary (302), www handling
-│   │   ├── domains_redirects_set .... [v2] domain, path, to, type, www: creates or edits a redirect
-│   │   └── domains_redirects_delete ... [v2] domain, path, confirm: deletes a redirect
+│   │   ├── domains_redirects_set .... [v2] domain*, path, to*, type, www, wildcard: creates a redirect (302 by default, or 301), or replaces the one of the same path; endless loops refused; a destination outside the account, the home page and the whole site are always asked. Done (0.37.0)
+│   │   └── domains_redirects_delete ... [v2] domain*, path: deletes a redirect; undo gives it back. Done (0.37.0)
 │   ├── shared_roots              (multi-domain: cPanel has no tool or API for it, the server does it)
 │   │   ├── domains_shared_roots_list ... groups of domains pointing to the same folder (computed from each domain's document root)
 │   │   ├── domains_shared_roots_create ... [v2] domains, document_root, confirm: points several domains or subdomains to the same folder: creates missing ones, changes the others; shows the changes first
 │   │   └── domains_shared_roots_remove ... [v2] domain, document_root, confirm: takes a domain out of a group by giving it its own folder
 │   ├── aliases
-│   │   ├── domains_aliases_create ... [v2] domain: adds an alias (parked) domain (it must point to the server)
+│   │   ├── domains_aliases_create ... [v2] domain*: adds an alias (parked) domain showing the site of the main domain (it must point to the server). Done (0.37.0)
 │   │   └── domains_aliases_delete ... [v2] domain: removes an alias domain. Confirmed by the user in their client
 │   └── addons
 │       ├── domains_addons_create .... [v2] domain, root: adds an addon domain with its folder
@@ -171,26 +171,26 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   │   └── email_accounts_delete .... [v2] address, confirm: deletes an address and all its messages
 │   ├── forwarders
 │   │   ├── email_forwarders_list .... domain: address forwarders and whole-domain forwarders
-│   │   ├── email_forwarders_create ... [v2] address, to: forwards an address to another one
-│   │   └── email_forwarders_delete ... [v2] address, to, confirm: deletes a forwarder
+│   │   ├── email_forwarders_create ... [v2] address*, to*: forwards an address of the account to another one; a destination outside the account is always asked. Done (0.34.0)
+│   │   └── email_forwarders_delete ... [v2] address*, to*: deletes a forwarder; undo given. Done (0.34.0)
 │   ├── autoresponders
 │   │   ├── email_autoresponders_list ... domain: auto-responders of a domain: address, subject
 │   │   ├── email_autoresponders_get ... address: sender name, subject, text, HTML or not, interval, start and stop dates
-│   │   ├── email_autoresponders_set ... [v2] address, from_name, subject, body, html, interval_hours, start, stop: creates or edits an auto-responder
-│   │   └── email_autoresponders_delete ... [v2] address, confirm: deletes an auto-responder
+│   │   ├── email_autoresponders_set ... [v2] address*, subject*, body*, from_name, html, interval_hours, start, stop: creates or replaces an auto-responder; dates not given are kept from the reply replaced, stop = never removes the end date; interval 0 (replies to every message) is always asked. Done (0.34.0)
+│   │   └── email_autoresponders_delete ... [v2] address*: deletes an auto-responder; its settings and text are returned to undo. Done (0.34.0)
 │   ├── lists                     (Mailman; members are managed in Mailman)
 │   │   ├── email_lists_list ......... domain: mailing lists: name, domain, public or private, disk usage
 │   │   ├── email_lists_create ....... [v2] name, domain, private: creates a list; admin password generated locally, saved in the settings file
-│   │   ├── email_lists_modify ....... [v2] list, private, delegates: public or private, delegated administrators
+│   │   ├── email_lists_modify ....... [v2] list*, access* (private, public): makes a list private or public (directory, archives, subscriptions); making it public is always asked. Done (0.36.0)
 │   │   └── email_lists_delete ....... [v2] list, confirm: deletes a list and its archives
 │   ├── filters
 │   │   ├── email_filters_list ....... address: filters of a mailbox or of the account: name, enabled, rules and actions
 │   │   ├── email_filters_get ........ filter_name, address: rules and actions of one filter
-│   │   ├── email_filters_set ........ [v2] filter_name, address, rules, actions, enabled: creates or edits a filter: rules (field, condition, value) and actions (move, forward, discard, reject)
-│   │   └── email_filters_delete ..... [v2] filter_name, address, confirm: deletes a filter
+│   │   ├── email_filters_set ........ [v2] filter_name*, address, rules*, actions*, enabled: creates or replaces a filter of a mailbox (or of the whole account without address): rules (field, match, value, join) and actions (move, forward, reject, discard, stop); discarding, and forwarding outside the account, are always asked; never a pipe to a program. Done (0.36.0)
+│   │   └── email_filters_delete ..... [v2] filter_name*, address: deletes a filter; its rules and actions are returned to undo. Done (0.36.0)
 │   ├── spam
 │   │   ├── email_spam_get ........... spam protection: enabled, score threshold, spam box, auto-delete and its score
-│   │   └── email_spam_set ........... [v2] enabled, score_threshold, spam_box, auto_delete, auto_delete_score: changes the spam protection settings
+│   │   └── email_spam_set ........... [v2] enabled, score_threshold, spam_box, auto_delete, auto_delete_score: changes the spam protection settings; turning protection off, turning automatic deletion on or lowering its score are always asked. Done (0.34.0)
 │   ├── messages
 │   │   ├── email_messages_list ...... address, limit, new_since_last_call, unread_only, folder: latest messages, with format (html, text, html+text) and attachments (part, name, type PDF/PNG…, size)
 │   │   ├── email_messages_read ...... address, uid, folder, max_chars: full message (format, text, attachments)
@@ -235,7 +235,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   │   └── email_routing_mx_delete ... [v2] domain, exchanger, priority: deletes an MX record. Confirmed by the user in their client
 │   ├── default
 │   │   ├── email_default_get ........ domain: what each domain does with mail to unknown addresses: refuse, drop silently or forward
-│   │   └── email_default_set ........ [v2] domain, action, target: changes that behaviour (refuse, drop, forward to an address)
+│   │   └── email_default_set ........ [v2] domain*, action* (fail, blackhole, forward), target, message: changes that behaviour (refuse with a message, drop silently, forward to an address); dropping, and forwarding outside the account, are always asked. Done (0.34.0)
 │   └── delivery
 │       ├── email_delivery_trace ..... address: route a message to an address would follow (mailbox, forwarders, filters, remote server)
 │       └── email_delivery_search .... [idea] sender, recipient, since, status: search the sending/receiving log: delivered, refused, deferred, with the reason (to check: no UAPI EmailTrack module, maybe API2)
@@ -408,8 +408,8 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
     ├── admin_session_login .......... [v2] login page: owner password; without a session, every page of the panel only shows this request. Done (0.26.0)
     ├── admin_settings_update ........ [v2] settings: allowed assistants, IP addresses, token durations, tool profiles, pagination, terminal (on/off, time limit, output), connector protection. Values checked, file saved (mode 600), restart. Not changeable here: cPanel token, owner password. Done (0.26.0)
     ├── admin_connections_revoke ..... [v2] connections: connected assistants and fixed keys (last use), revoke one or all; terminal permissions. Done (0.26.0)
-    ├── admin_update_check ........... [v2] checks the git repository for updates: new changes and lines added to the CHANGELOG, files changed by hand. Done (0.26.0)
-    ├── admin_update_apply ........... [v2] installs exactly the version shown (fast-forward only), installs dependencies, builds and restarts; if the build fails, puts the previous version back. Started by the owner, never by the AI. Done (0.26.0)
+    ├── admin_update_check ........... [v2] checks the git repository for updates (every day, when the update page is opened, or with the button): new changes and lines added to the CHANGELOG, files changed by hand. Done (0.26.0)
+    ├── admin_update_apply ........... [v2] installs exactly the version shown (fast-forward only), installs dependencies, builds and restarts; if the build fails, puts the previous version back. Started by the owner, or automatically if the owner turned it on (0.35.0), never by the AI. Done (0.26.0)
     └── admin_connector_restart ...... [v2] restarts the connector (Passenger: tmp/restart.txt). Done (0.26.0)
 ```
 
@@ -418,6 +418,9 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 | `account_info_get` | `Variables`, `Quota`, `ResourceUsage` |
 | `domains_list`, `domains_get`, `domains_shared_roots_list` | `DomainInfo`, `SubDomain`, `SSL`, `Mime` |
 | `domains_redirects_list` | `Mime::list_redirects` |
+| `domains_redirects_set`, `domains_redirects_delete` | `Mime::add_redirect`, `Mime::delete_redirect` |
+| `domains_subdomains_create` | `SubDomain::addsubdomain` |
+| `domains_aliases_create` | `Park::park` (UAPI, else API 2) |
 | `api_search` | public documentation index (api.docs.cpanel.net) |
 | `ssl_certificates_list`, `ssl_certificates_get`, `ssl_coverage_get` | `SSL::installed_hosts` |
 | `ssl_autossl_problems_get`, `ssl_autossl_exclusions_list` | `SSL::get_autossl_problems`, `SSL::get_autossl_excluded_domains` |
@@ -427,6 +430,12 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 | `git_repositories_list` | `VersionControl`, `VersionControlDeployment` |
 | `account_disk_get` | `Quota`, `Email`, `Mysql` |
 | `email_accounts_list`, `email_forwarders_list`, `email_autoresponders_list`, `email_autoresponders_get`, `email_lists_list`, `email_filters_list`, `email_filters_get`, `email_spam_get` | `Email` |
+| `email_forwarders_create`, `email_forwarders_delete` | `Email::add_forwarder`, `Email::delete_forwarder` |
+| `email_default_set` | `Email::set_default_address` |
+| `email_autoresponders_set`, `email_autoresponders_delete` | `Email::add_auto_responder`, `Email::delete_auto_responder` |
+| `email_spam_set` | `Email::enable_spam_assassin`, `disable_spam_assassin`, `enable_spam_box`, `disable_spam_box`, `add_spam_filter`, `disable_spam_autodelete`, `SpamAssassin::update_user_preference` |
+| `email_filters_set`, `email_filters_delete` | `Email::store_filter`, `enable_filter`, `disable_filter`, `delete_filter` |
+| `email_lists_modify` | `Email::set_list_privacy_options` |
 | `email_messages_list`, `email_messages_read`, `email_attachments_get` | IMAP (server found with `Email::get_client_settings`) |
 | `dns_zone_get` | `DNS::parse_zone` |
 | `errorlog_webserver_read`, `errorlog_suexec_read` | `Stats::get_site_errors` |

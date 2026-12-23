@@ -7,13 +7,13 @@
 > [!IMPORTANT]
 > **Unofficial project.** This is an independent project, in no way affiliated with cPanel, L.L.C. or o2switch. It is not endorsed, sponsored or supported by either company. For any question about this connector, open an issue on this repository rather than contacting their support.
 
-**Read-only, safety-first [MCP](https://modelcontextprotocol.io) server for cPanel.** Lets an AI assistant (Claude, etc.) look at your hosting account — domains, SSL certificates, MySQL databases, files, Git repositories, email accounts and messages, DNS zone, error logs — through the official cPanel API (UAPI) and IMAP, **without ever changing anything**.
+**Safety-first [MCP](https://modelcontextprotocol.io) server for cPanel, read-only by default.** Lets an AI assistant (Claude, etc.) look at your hosting account — domains, SSL certificates, MySQL databases, files, Git repositories, email accounts and messages, DNS zone, error logs — through the official cPanel API (UAPI) and IMAP. **Nothing is changed unless you turn on writing**, and then every change is approved by you (or, if you choose, only simple ones run without asking) and written to a history.
 
 🇫🇷 [Lire en français](README.fr.md)
 
 ## Why another cPanel MCP server?
 
-- **Read-only.** Version 0.x has no tool that creates, modifies or deletes anything. Every tool is annotated `readOnlyHint`. Mailboxes are opened read-only: reading a message does not mark it as read.
+- **Read-only by default.** Out of the box, no tool creates, modifies or deletes anything: read tools are annotated `readOnlyHint`, and mailboxes are opened read-only (reading a message does not mark it as read). Write tools and the terminal only appear if you turn them on, per assistant, and every change carries a reason and goes to the history (see [Write tools](#write-tools-v2-off-by-default)).
 - **Only what your host allows.** At startup the server probes each cPanel feature on *your* account and only exposes the tools that actually work there. Hosts often disable or customise features (o2switch, for example); you never get a tool that fails by design. `capabilities_get` tells you what was detected and why.
 - **Secrets stay out of the conversation.** The API token and mailbox passwords live on your machine (environment variables and a local settings file). Sensitive files are never listed or read (`.env`, anything containing `secret`, `.ssh`, keys, `wp-config.php`, `.htpasswd`…), paths cannot leave your home directory, file reads are size-limited, SSL private keys are not exposed, attachment contents are not returned.
 - **Your token stays on your machine.** The server runs locally over stdio.
@@ -509,7 +509,16 @@ Treat the token like a password: never paste it into a chat with an AI, never co
 
 ### 4. Add the server to your MCP client
 
-The server is started by your MCP client with `npx`, which downloads it automatically. Replace the three values with yours.
+The package is not published on npm yet: install it once from GitHub (needs [Git](https://git-scm.com)), then your MCP client starts it with `node`.
+
+```bash
+git clone https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr.git
+cd cpanel-mcp-fr
+npm ci
+npm run build
+```
+
+Note the full path of `dist/index.js` in that folder (for example `/home/you/cpanel-mcp-fr/dist/index.js`, or `C:/Users/you/cpanel-mcp-fr/dist/index.js` on Windows: in JSON, write `/` or `\\`). To update later: `git pull && npm ci && npm run build` in the same folder, then restart your client. Replace the values below with yours.
 
 **Claude Desktop** — open *Settings › Developer › Edit Config*, or edit the file directly:
 
@@ -522,8 +531,8 @@ The server is started by your MCP client with `npx`, which downloads it automati
 {
   "mcpServers": {
     "cpanel": {
-      "command": "npx",
-      "args": ["-y", "cpanel-mcp-fr"],
+      "command": "node",
+      "args": ["/full/path/to/cpanel-mcp-fr/dist/index.js"],
       "env": {
         "CPANEL_HOST": "yourserver.o2switch.net",
         "CPANEL_USERNAME": "your_cpanel_user",
@@ -543,12 +552,12 @@ claude mcp add cpanel --scope user \
   -e CPANEL_HOST=yourserver.o2switch.net \
   -e CPANEL_USERNAME=your_cpanel_user \
   -e CPANEL_API_TOKEN=YOUR_TOKEN \
-  -- npx -y cpanel-mcp-fr
+  -- node /full/path/to/cpanel-mcp-fr/dist/index.js
 ```
 
 Check with `claude mcp list`.
 
-**Other assistants** start the server the same way (command `npx -y cpanel-mcp-fr` and the three variables); only where the configuration lives changes:
+**Other assistants** start the server the same way (command `node` with the path of `dist/index.js`, and the three variables); only where the configuration lives changes:
 
 | Client | File or command | Format |
 |---|---|---|
@@ -563,14 +572,14 @@ Codex CLI:
 
 ```toml
 [mcp_servers.cpanel]
-command = "npx"
-args = ["-y", "cpanel-mcp-fr"]
+command = "node"
+args = ["/full/path/to/cpanel-mcp-fr/dist/index.js"]
 env = { CPANEL_HOST = "your-server.example.net", CPANEL_USERNAME = "your_cpanel_user", CPANEL_API_TOKEN = "YOUR_TOKEN" }
 ```
 
 Assistants that run in a browser (claude.ai, ChatGPT, Copilot Studio, Le Chat…) cannot start a program on your computer: they use [remote mode](#running-on-a-server-remote-mode).
 
-**Windows**: if the client says `npx` cannot be found, use `"command": "npx.cmd"`, or `"command": "cmd"` with `"args": ["/c", "npx", "-y", "cpanel-mcp-fr"]`.
+**Windows**: if the client says `node` cannot be found, give its full path as the command, for example `"command": "C:/Program Files/nodejs/node.exe"`.
 
 ### 5. (Optional) Add your mailboxes for the email message tools
 
@@ -648,7 +657,7 @@ By default the server runs on your computer (local mode, `stdio`). In **remote m
 | Short, watched tokens | Access token valid 1 hour, refresh token 30 days, replaced at each use. An old refresh token presented again is treated as theft: the connection is cut — except within 2 minutes while the new tokens were never used (answer lost, e.g. during a restart): new tokens are given and the unreceived ones cancelled. Tokens are stored hashed. |
 | IP allow list (optional) | `/mcp` and `/token` only answer Anthropic's servers (`160.79.104.0/21`), so a stolen token is useless elsewhere. |
 | Self-protection | The server's folder, its settings file and `nodevenv` are added to the deny list: the `files_*` tools cannot read the cPanel token. |
-| Read-only | As in local mode, v1 changes nothing. |
+| Read-only by default | As in local mode, nothing is changed unless writing is turned on. Then each change is approved on a page protected by the owner password (or, if you allow it, simple changes run at once), and goes to the history. |
 
 **The one trap:** only approve the consent page **if you just clicked "Connect" in your assistant yourself**. If someone sends you a link to that page and you type your password, their AI account gets the access. The page says so and shows where the access will be sent: check that it matches your assistant.
 
@@ -1004,7 +1013,7 @@ For SSH, the terminal and cron jobs, every sensitive action (allowing an IP or a
 
 For DNS, every change will go through `DNS::mass_edit_zone` with the zone's current serial number: if the zone changed between reading and writing, cPanel refuses, so no other change is overwritten. Results will show the record before and after.
 
-In remote mode, these confirmations need a session kept between requests (v1 answers each request separately): sessions will come with v2, and until then the write tools stay off in remote mode.
+In remote mode, approvals go through a page of the connector protected by the owner password (the AI calls again with the approval id); this is how the write tools and the terminal already work there.
 
 Other ideas: create subdomains, databases, MySQL users and certificates; host profiles (o2switch first).
 

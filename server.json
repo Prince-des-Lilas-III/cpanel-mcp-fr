@@ -1,9 +1,9 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.Prince-des-Lilas-III/cpanel-mcp-fr",
-  "title": "cPanel (read-only)",
-  "description": "Read-only, safety-first cPanel server: domains, SSL, MySQL, files, Git, email, DNS, logs. Only exposes what your host enables.",
-  "version": "0.33.0",
+  "title": "cPanel (safety-first)",
+  "description": "Safety-first cPanel server, read-only by default; opt-in writes, each one approved.",
+  "version": "0.33.1",
   "repository": {
     "url": "https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr",
     "source": "github"
@@ -12,7 +12,7 @@
     {
       "registryType": "npm",
       "identifier": "cpanel-mcp-fr",
-      "version": "0.33.0",
+      "version": "0.33.1",
       "transport": {
         "type": "stdio"
       },

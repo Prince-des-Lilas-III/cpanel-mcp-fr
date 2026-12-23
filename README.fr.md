@@ -5,13 +5,13 @@
 > [!IMPORTANT]
 > **Projet non officiel.** Ce projet est indépendant et n'est aucunement affilié à cPanel, L.L.C. ni à o2switch. Il n'est ni approuvé, ni sponsorisé, ni pris en charge par ces sociétés. Pour toute question sur ce connecteur, ouvrez une *issue* sur ce dépôt plutôt que de contacter leur support.
 
-**Serveur [MCP](https://modelcontextprotocol.io) pour cPanel, en lecture seule et conçu pour la sécurité.** Il permet à un assistant IA (Claude, etc.) de consulter votre hébergement — domaines, certificats SSL, bases MySQL, fichiers, dépôts Git, comptes et messages e-mail, zone DNS, journaux d'erreurs — via l'API officielle de cPanel (UAPI) et IMAP, **sans jamais rien modifier**.
+**Serveur [MCP](https://modelcontextprotocol.io) pour cPanel, conçu pour la sécurité et en lecture seule par défaut.** Il permet à un assistant IA (Claude, etc.) de consulter votre hébergement — domaines, certificats SSL, bases MySQL, fichiers, dépôts Git, comptes et messages e-mail, zone DNS, journaux d'erreurs — via l'API officielle de cPanel (UAPI) et IMAP. **Rien n'est modifié tant que vous n'activez pas l'écriture**, et ensuite chaque modification est validée par vous (ou, si vous le choisissez, seules les modifications simples se font sans demande) et inscrite dans un historique.
 
 🇬🇧 [Read in English](README.md)
 
 ## Pourquoi un serveur MCP cPanel de plus ?
 
-- **Lecture seule.** La version 0.x n'a aucun outil qui crée, modifie ou supprime quoi que ce soit. Chaque outil est marqué `readOnlyHint`. Les boîtes mail sont ouvertes en lecture seule : lire un message ne le marque pas comme lu.
+- **Lecture seule par défaut.** À l'installation, aucun outil ne crée, ne modifie ni ne supprime quoi que ce soit : les outils de lecture sont marqués `readOnlyHint` et les boîtes mail sont ouvertes en lecture seule (lire un message ne le marque pas comme lu). Les outils d'écriture et le terminal n'apparaissent que si vous les activez, assistant par assistant, et chaque modification porte une raison et va dans l'historique (voir [Outils d'écriture](#outils-décriture-v2-désactivés-par-défaut)).
 - **Seulement ce que votre hébergeur permet.** Au démarrage, le serveur teste chaque fonction de cPanel sur *votre* compte et ne propose que les outils qui y fonctionnent. Les hébergeurs désactivent ou personnalisent souvent des fonctions (o2switch par exemple) : vous n'aurez jamais un outil voué à échouer. `capabilities_get` indique ce qui a été détecté et pourquoi.
 - **Les secrets restent hors de la conversation.** Le jeton d'API et les mots de passe des boîtes mail restent sur votre machine (variables d'environnement et fichier de paramétrage local). Les fichiers sensibles ne sont jamais listés ni lus (`.env`, tout ce qui contient `secret`, `.ssh`, clés, `wp-config.php`, `.htpasswd`…), les chemins ne peuvent pas sortir du dossier personnel, la lecture est limitée en taille, les clés privées SSL ne sont pas exposées et le contenu des pièces jointes n'est pas renvoyé.
 - **Votre jeton reste sur votre machine.** Le serveur tourne en local (stdio).
@@ -507,7 +507,16 @@ Traitez le jeton comme un mot de passe : ne le collez jamais dans une conversati
 
 ### 4. Ajouter le serveur à votre client MCP
 
-Le serveur est lancé par votre client MCP avec `npx`, qui le télécharge automatiquement. Remplacez les trois valeurs par les vôtres.
+Le paquet n'est pas encore publié sur npm : installez-le une fois depuis GitHub (il faut [Git](https://git-scm.com)), puis votre client MCP le lance avec `node`.
+
+```bash
+git clone https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr.git
+cd cpanel-mcp-fr
+npm ci
+npm run build
+```
+
+Notez le chemin complet de `dist/index.js` dans ce dossier (par exemple `/home/vous/cpanel-mcp-fr/dist/index.js`, ou `C:/Users/vous/cpanel-mcp-fr/dist/index.js` sous Windows : en JSON, écrivez `/` ou `\\`). Pour mettre à jour plus tard : `git pull && npm ci && npm run build` dans le même dossier, puis redémarrez votre client. Remplacez les valeurs ci-dessous par les vôtres.
 
 **Claude Desktop** — ouvrez *Paramètres › Développeur › Modifier la configuration*, ou modifiez directement le fichier :
 
@@ -520,8 +529,8 @@ Le serveur est lancé par votre client MCP avec `npx`, qui le télécharge autom
 {
   "mcpServers": {
     "cpanel": {
-      "command": "npx",
-      "args": ["-y", "cpanel-mcp-fr"],
+      "command": "node",
+      "args": ["/chemin/complet/vers/cpanel-mcp-fr/dist/index.js"],
       "env": {
         "CPANEL_HOST": "votreserveur.o2switch.net",
         "CPANEL_USERNAME": "votre_utilisateur_cpanel",
@@ -541,12 +550,12 @@ claude mcp add cpanel --scope user \
   -e CPANEL_HOST=votreserveur.o2switch.net \
   -e CPANEL_USERNAME=votre_utilisateur_cpanel \
   -e CPANEL_API_TOKEN=VOTRE_JETON \
-  -- npx -y cpanel-mcp-fr
+  -- node /chemin/complet/vers/cpanel-mcp-fr/dist/index.js
 ```
 
 Vérifiez avec `claude mcp list`.
 
-**Les autres assistants** lancent le serveur de la même façon (commande `npx -y cpanel-mcp-fr` et les trois variables) ; seul l'emplacement de la configuration change :
+**Les autres assistants** lancent le serveur de la même façon (commande `node` avec le chemin de `dist/index.js`, et les trois variables) ; seul l'emplacement de la configuration change :
 
 | Client | Fichier ou commande | Format |
 |---|---|---|
@@ -561,14 +570,14 @@ Codex CLI :
 
 ```toml
 [mcp_servers.cpanel]
-command = "npx"
-args = ["-y", "cpanel-mcp-fr"]
+command = "node"
+args = ["/chemin/complet/vers/cpanel-mcp-fr/dist/index.js"]
 env = { CPANEL_HOST = "votreserveur.o2switch.net", CPANEL_USERNAME = "votre_utilisateur_cpanel", CPANEL_API_TOKEN = "VOTRE_JETON" }
 ```
 
 Les assistants qui fonctionnent dans un navigateur (claude.ai, ChatGPT, Copilot Studio, Le Chat…) ne peuvent pas lancer un programme sur votre ordinateur : ils utilisent le [mode distant](#installer-sur-un-serveur-mode-distant).
 
-**Windows** : si le client indique que `npx` est introuvable, utilisez `"command": "npx.cmd"`, ou `"command": "cmd"` avec `"args": ["/c", "npx", "-y", "cpanel-mcp-fr"]`.
+**Windows** : si le client indique que `node` est introuvable, donnez son chemin complet comme commande, par exemple `"command": "C:/Program Files/nodejs/node.exe"`.
 
 ### 5. (Facultatif) Ajouter vos boîtes mail pour les outils de messages
 
@@ -646,7 +655,7 @@ Par défaut, le serveur tourne sur votre ordinateur (mode local, `stdio`). En **
 | Jetons courts et surveillés | Jeton d'accès valable 1 heure, jeton de rafraîchissement 30 jours, renouvelé à chaque usage. Un ancien jeton de rafraîchissement présenté à nouveau est traité comme un vol : la connexion est coupée — sauf dans les 2 minutes tant que les nouveaux jetons n'ont jamais servi (réponse perdue, par exemple pendant un redémarrage) : de nouveaux jetons sont donnés et ceux jamais reçus annulés. Les jetons sont stockés sous forme d'empreinte. |
 | Liste d'adresses IP (facultatif) | `/mcp` et `/token` ne répondent qu'aux serveurs d'Anthropic (`160.79.104.0/21`). Un jeton volé ne sert alors à rien ailleurs. |
 | Le serveur se protège lui-même | Son dossier, son fichier de paramétrage et `nodevenv` sont ajoutés à la liste de blocage : les outils `files_*` ne peuvent pas lire le jeton cPanel. |
-| Lecture seule | Comme en mode local, la v1 ne modifie rien. |
+| Lecture seule par défaut | Comme en mode local, rien n'est modifié tant que l'écriture n'est pas activée. Ensuite, chaque modification est validée sur une page protégée par le mot de passe du propriétaire (ou, si vous l'autorisez, les modifications simples se font tout de suite) et va dans l'historique. |
 
 **Le piège à connaître :** n'acceptez la page d'autorisation **que si vous venez de cliquer sur « Connecter » dans votre assistant**. Si quelqu'un vous envoie un lien vers cette page et que vous tapez votre mot de passe, c'est son compte d'IA qui obtient l'accès. La page le rappelle et affiche l'adresse où l'accès sera envoyé : vérifiez qu'elle correspond à votre assistant.
 
@@ -1002,7 +1011,7 @@ Pour SSH, le terminal et les tâches cron, chaque action sensible (autoriser une
 
 Pour le DNS, chaque modification passera par `DNS::mass_edit_zone` avec le numéro de série actuel de la zone : si la zone a changé entre la lecture et l'écriture, cPanel refuse, ce qui évite d'écraser une autre modification. Le résultat affichera l'enregistrement avant et après.
 
-En mode distant, ces confirmations demandent une session gardée d'une requête à l'autre (la v1 traite chaque requête séparément) : les sessions arriveront avec la v2, et d'ici là les outils d'écriture resteront désactivés en mode distant.
+En mode distant, les accords passent par une page du connecteur protégée par le mot de passe du propriétaire (l'IA rappelle l'outil avec le numéro d'accord) : c'est déjà ainsi que fonctionnent les outils d'écriture et le terminal.
 
 Autres pistes : créer des sous-domaines, bases, utilisateurs MySQL et certificats ; profils d'hébergeurs (o2switch en premier).
 

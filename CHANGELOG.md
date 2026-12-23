@@ -3,6 +3,15 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.33.1 — 2026-12-23
+
+Documentation and CI fixes (no change in behaviour).
+
+### Fixed
+- Local install: the package is not on npm yet, so `npx -y cpanel-mcp-fr` failed (404). The READMEs now install from GitHub (`git clone`, `npm ci`, `npm run build`) and start the server with `node …/dist/index.js`, for every client.
+- The READMEs, `SECURITY.md`, `server.json` and `package.json` still said the server never changes anything and that writing stays off in remote mode. They now describe the real behaviour: read-only by default, writing and terminal turned on per connection, every change approved (or simple ones without asking, if allowed), with a reason and a history.
+- CI tested Node 18, below the required 20.19: it now tests 20.19, 22 and 24.
+
 ## 0.33.0 — 2026-12-23
 
 Level 1, group 2 of the planning document: Apache handlers and MIME types.

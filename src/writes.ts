@@ -312,7 +312,7 @@ const NAME = z.string().trim().min(1).max(255).refine((n) => !/[\/\0]/.test(n) &
 const modeOf = (info: any) => String(info?.nicemode ?? info?.mode ?? "").replace(/^0*(?=\d{3})/, "") || "?";
 
 /** Is a UAPI function missing on this server (old cPanel)? */
-const missingFunction = (e: unknown) => e instanceof CpanelError && /Unknown (app|function)|Failed to load|not (a )?valid function|unknown method/i.test(e.message);
+export const missingFunction = (e: unknown) => e instanceof CpanelError && /Unknown (app|function)|Failed to load|not (a )?valid function|unknown method|could not find the function|impossible de trouver la fonction|n.a pas pu trouver la fonction/i.test(e.message);
 
 WRITE_TOOLS.push(
   {

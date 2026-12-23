@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.31.4 — 2026-12-23
+
+### Fixed
+- `files_rename` on a cPanel without `Fileman::rename_file` (older version): its error "The system could not find the function…" is now recognised and the rename goes through API2 `Fileman::fileop`, as intended (third real-server test). Same for `files_trash_restore`, which then says clearly to use the File Manager.
+
 ## 0.31.3 — 2026-12-23
 
 ### Fixed

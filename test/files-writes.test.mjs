@@ -44,7 +44,7 @@ function fakeFs({ oldCpanel = false } = {}) {
       "Fileman/get_file_information": () => { if (q.get("path") === H) return ko(`Le fichier « ${H} » n’est pas disponible.`); const e = fs.get(q.get("path")); return e ? ok({ type: e.type, nicemode: e.mode, size: (e.content ?? "").length, path: q.get("path") }) : ko(q.get("path").includes("fr-") ? "Le fichier « fr-x » n’est pas disponible." : "The file does not exist."); },
       "Fileman/get_file_content": () => ok({ content: "" }),
       "Fileman/save_file_content": () => { fs.set(`${q.get("dir")}/${q.get("file")}`, { type: "file", mode: "0644", content: q.get("content") ?? "" }); return ok({ path: `${q.get("dir")}/${q.get("file")}` }); },
-      "Fileman/rename_file": () => { if (oldCpanel) return ko("Unknown function “rename_file”"); const a = q.get("source"), b = q.get("destination"); if (fs.has(b)) return ko("The destination already exists."); fs.set(b, fs.get(a)); fs.delete(a); return ok({ src: a, dest: b }); },
+      "Fileman/rename_file": () => { if (oldCpanel) return ko("The system could not find the function “rename_file” in the module “Fileman”."); const a = q.get("source"), b = q.get("destination"); if (fs.has(b)) return ko("The destination already exists."); fs.set(b, fs.get(a)); fs.delete(a); return ok({ src: a, dest: b }); },
       "Fileman/restore_from_trash": () => { const p = q.get("path"); if (!trash.has(p)) return ko("Not in the trash"); fs.set(p, { type: "file", mode: "0644", content: trash.get(p) }); trash.delete(p); return ok({ path: p }); },
       "DirectoryIndexes/get_indexing": () => ok([{ dir: q.get("dir"), type: indexing.get(q.get("dir")) ?? "inherit" }]),
       "DirectoryIndexes/set_indexing": () => { indexing.set(q.get("dir"), q.get("type")); return ok([{ dir: q.get("dir"), type: q.get("type") }]); },
@@ -187,4 +187,11 @@ test("a folder or file right in the home folder (cPanel gives no information on 
   assert.ok(c.fake.fs.has("/home/demo/test-mcp"));
   const f = await c.call("files_create", { path: "test-root.txt", content: "x" });
   assert.equal(f.error, false, f.text);
+});
+
+test("missing UAPI functions are recognised in the server's words", async () => {
+  const { missingFunction } = await import("../dist/writes.js");
+  const { CpanelError } = await import("../dist/cpanel.js");
+  for (const m of ["Fileman::rename_file failed: The system could not find the function “rename_file” in the module “Fileman”.", "Unknown function", "Failed to load module “CCS”"]) assert.ok(missingFunction(new CpanelError(m, "api")), m);
+  assert.ok(!missingFunction(new CpanelError("The destination already exists.", "api")));
 });

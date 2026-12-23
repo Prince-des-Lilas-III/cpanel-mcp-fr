@@ -989,3 +989,194 @@ function spamSteps(s: SpamNow, a: any): { module: string; func: string; params: 
   }
   return out;
 }
+
+// ---------------------------------------------------------------- level 1, group 3 (part 2): email filters, list privacy
+
+const FILTER_FIELDS: Record<string, string> = {
+  from: "$header_from:", to: "$header_to:", subject: "$header_subject:", reply_to: "$reply_address:", body: "$message_body:",
+  headers: "$message_headers:", any_recipient: "foranyaddress $h_to:,$h_cc:", spam_score: "$h_x-Spam-Score:", spam_bar: "$h_x-Spam-Bar:",
+  spam_status: "$h_X-Spam-Status:", list_id: "$h_List-Id:",
+};
+const FILTER_MATCHES: Record<string, string> = {
+  contains: "contains", not_contains: "does not contain", is: "is", begins: "begins", not_begins: "does not begin", ends: "ends",
+  not_ends: "does not end", matches: "matches", not_matches: "does not match", above: "is above", not_above: "is not above",
+  below: "is below", not_below: "is not below",
+};
+const FOLDER = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9À-ÿ _-]+(\.[A-Za-z0-9À-ÿ _-]+)*$/, "a mail folder name, e.g. Archives or Clients.2026 (no /)");
+const RULE = z.object({
+  field: z.enum(Object.keys(FILTER_FIELDS) as [string, ...string[]]).describe("Part of the message checked"),
+  match: z.enum(Object.keys(FILTER_MATCHES) as [string, ...string[]]).describe("How it is compared (above/below: numbers, e.g. spam_score)"),
+  value: z.string().min(1).max(200).describe("Value compared"),
+  join: z.enum(["and", "or"]).default("and").describe("How this rule is joined to the next one"),
+});
+const ACTION = z.object({
+  action: z.enum(["move", "forward", "reject", "discard", "stop"]).describe("move = into a folder of the mailbox; forward = to an address; reject = refuse with a message to the sender; discard = delete; stop = stop the next filters"),
+  target: z.string().trim().max(254).optional().describe("Folder (move), address (forward) or message to the sender (reject)"),
+});
+const FILTER_NAME = z.string().trim().min(1).max(100).regex(/^[^\/\\<>"'`|;\r\n]+$/, "a filter name, without / \\ < > quotes | ;");
+
+interface FilterDef { rules: { field: string; match: string; value: string; join: string }[]; actions: { action: string; target?: string }[] }
+async function filterOf(ctx: Context, name: string, address?: string): Promise<{ raw: any; def: FilterDef | null; enabled?: boolean } | null> {
+  const list = asList((await ctx.client.uapi("Email", "list_filters", address ? { account: address } : {})).data);
+  const item = list.find((f: any) => String(f.filtername ?? f.name) === name);
+  if (!item) return null;
+  const raw = (await ctx.client.uapi("Email", "get_filter", { filtername: name, ...(address ? { account: address } : {}) })).data ?? item;
+  return { raw, def: filterBack(raw), enabled: item.enabled === undefined ? undefined : !!Number(item.enabled) };
+}
+/** A cPanel filter back into the tool's own words, or null if it holds something the tool does not write (pipe…). */
+export function filterBack(raw: any): FilterDef | null {
+  const field = (p: string) => Object.entries(FILTER_FIELDS).find(([, v]) => v.replace(/\s+/g, "") === String(p ?? "").replace(/\s+/g, "").replace(/,\$h_bcc:$/, ""))?.[0];
+  const match = (m: string) => Object.entries(FILTER_MATCHES).find(([, v]) => v === m)?.[0];
+  const rules = asList(raw?.rules).map((r: any) => ({ field: field(r.part), match: match(r.match), value: String(r.val ?? ""), join: r.opt === "or" ? "or" : "and" }));
+  const actions = asList(raw?.actions).map((a: any) => {
+    const d = String(a.dest ?? "");
+    if (a.action === "deliver") return { action: "forward", target: d };
+    if (a.action === "fail") return { action: "reject", target: d };
+    if (a.action === "finish") return { action: "stop" };
+    if (a.action === "save" && d === "/dev/null") return { action: "discard" };
+    if (a.action === "save") { const m = d.match(/\/\.([^/]+)\/?$/); return m ? { action: "move", target: m[1] } : null; }
+    return null;
+  });
+  if (!rules.length || !actions.length || rules.some((r) => !r.field || !r.match) || actions.some((a) => !a)) return null;
+  return { rules: rules as FilterDef["rules"], actions: actions as FilterDef["actions"] };
+}
+const describeFilter = (d: FilterDef | null, raw?: any) => d
+  ? `si ${d.rules.map((r, i) => `${r.field} ${r.match} « ${r.value} »${i < d.rules.length - 1 ? ` ${r.join === "or" ? "ou" : "et"}` : ""}`).join(" ")} → ${d.actions.map((a) => `${a.action}${a.target ? ` ${a.target}` : ""}`).join(", ")}`
+  : `réglage que cet outil ne sait pas écrire (${JSON.stringify(raw?.actions ?? []).slice(0, 200)})`;
+const filterUndoArgs = (name: string, address: string | undefined, d: FilterDef, enabled?: boolean) =>
+  `email_filters_set avec filter_name = "${name}"${address ? `, address = "${address}"` : ""}, rules = ${JSON.stringify(d.rules)}, actions = ${JSON.stringify(d.actions)}${enabled === false ? ", enabled = false" : ""}`;
+
+function filterParams(ctx: Context, name: string, address: string | undefined, d: FilterDef): Record<string, string> {
+  const p: Record<string, string> = { filtername: name };
+  if (address) p.account = address;
+  d.rules.forEach((r, i) => {
+    p[`part${i + 1}`] = FILTER_FIELDS[r.field]; p[`match${i + 1}`] = FILTER_MATCHES[r.match]; p[`val${i + 1}`] = r.value;
+    if (i < d.rules.length - 1) p[`opt${i + 1}`] = r.join;
+  });
+  d.actions.forEach((a, i) => {
+    const n = i + 1;
+    if (a.action === "forward") { p[`action${n}`] = "deliver"; p[`dest${n}`] = a.target!; }
+    else if (a.action === "reject") { p[`action${n}`] = "fail"; p[`dest${n}`] = a.target ?? "Message refused"; }
+    else if (a.action === "discard") { p[`action${n}`] = "save"; p[`dest${n}`] = "/dev/null"; }
+    else if (a.action === "stop") p[`action${n}`] = "finish";
+    else { p[`action${n}`] = "save"; p[`dest${n}`] = `${homeDir(ctx)}/mail/${domainOfAddress(address!)}/${localOf(address!)}/.${a.target}`; }
+  });
+  return p;
+}
+
+WRITE_TOOLS.push(
+  {
+    name: "email_filters_set",
+    simple: true,
+    title: "Create or change an email filter",
+    description: "Filter of a mailbox (or of the whole account without address): rules (field, match, value) and actions (move to a folder, forward, reject, discard, stop). Replaces a filter of the same name (its previous rules are given to undo). Discarding mail and forwarding outside the account are always asked; piping to a program is not offered",
+    input: {
+      filter_name: FILTER_NAME.describe("Name of the filter"),
+      address: ADDRESS.optional().describe("Mailbox of the account; empty = filter of the whole account"),
+      rules: z.array(RULE).min(1).max(10).describe("Conditions, checked in order"),
+      actions: z.array(ACTION).min(1).max(5).describe("What to do with matching messages"),
+      enabled: z.boolean().optional().describe("Active or not (default: active, or kept)"),
+    },
+    requires: "email_filters_list",
+    async preview(ctx, { filter_name, address, rules, actions, enabled }) {
+      const domains = address ? await ownDomain(ctx, domainOfAddress(address)) : await accountDomains(ctx);
+      const outside: string[] = [];
+      for (const a of actions as FilterDef["actions"]) {
+        if (a.action === "forward") {
+          const t = ADDRESS.safeParse(a.target ?? "");
+          if (!t.success) throw refuse("forward needs target: one email address.");
+          a.target = t.data;
+          if (!domains.includes(domainOfAddress(t.data))) outside.push(t.data);
+        } else if (a.action === "move") {
+          if (!address) throw refuse("move needs address: a filter of the whole account has no mailbox to move into.");
+          const f = FOLDER.safeParse(a.target ?? "");
+          if (!f.success) throw refuse("move needs target: a folder name of the mailbox, e.g. Archives (no /).");
+          a.target = f.data;
+        } else if (a.action === "reject") {
+          if (a.target && (a.target.length > 200 || /[\r\n]/.test(a.target))) throw refuse("The reject message is one line of 200 characters at most.");
+        } else if (a.target) throw refuse(`${a.action} takes no target.`);
+      }
+      for (const r of rules as FilterDef["rules"]) if (/^(not_)?(above|below)$/.test(r.match) && Number.isNaN(Number(r.value))) throw refuse(`${r.match} compares numbers: "${r.value}" is not a number.`);
+      const before = await filterOf(ctx, filter_name, address);
+      const def: FilterDef = { rules, actions };
+      const discards = (actions as FilterDef["actions"]).some((a) => a.action === "discard");
+      return {
+        summary: `${before ? "Modifier" : "Créer"} le filtre « ${filter_name} » (${address ?? "tout le compte"})`,
+        details: [`Avant : ${before ? describeFilter(before.def, before.raw) : "aucun filtre de ce nom"}`, `Après : ${describeFilter(def)}${enabled === false ? " (désactivé)" : ""}`],
+        undo: before ? (before.def ? filterUndoArgs(filter_name, address, before.def, before.enabled) : "remettre l'ancien filtre dans cPanel (il contient un réglage que cet outil ne sait pas écrire)") : `email_filters_delete avec filter_name = "${filter_name}"${address ? ` et address = "${address}"` : ""}`,
+        target: { text: `filtre « ${filter_name} » ${address ?? "compte"}` },
+        ...(discards ? { alwaysAsk: "les messages qui correspondent seront supprimés sans être lus" }
+          : outside.length ? { alwaysAsk: `envoie des messages vers une adresse extérieure au compte (${outside.join(", ")})` } : {}),
+      };
+    },
+    async run(ctx, { filter_name, address, rules, actions, enabled }) {
+      const before = await filterOf(ctx, filter_name, address);
+      const p = filterParams(ctx, filter_name, address, { rules, actions });
+      if (before) p.oldfiltername = filter_name;
+      await ctx.client.uapi("Email", "store_filter", p);
+      const scope = { filtername: filter_name, ...(address ? { account: address } : {}) };
+      if (enabled === false) await ctx.client.uapi("Email", "disable_filter", scope);
+      else if (enabled === true && before?.enabled === false) await ctx.client.uapi("Email", "enable_filter", scope);
+      const now = await filterOf(ctx, filter_name, address);
+      return { filter: filter_name, scope: address ?? "account", now: now ? describeFilter(now.def, now.raw) : null, enabled: now?.enabled, ...(before ? { previous: before.def ?? before.raw } : {}) };
+    },
+  },
+  {
+    name: "email_filters_delete",
+    simple: true,
+    title: "Delete an email filter",
+    description: "Removes one filter of a mailbox (or of the whole account without address); its rules and actions are returned to undo",
+    input: { filter_name: FILTER_NAME.describe("Name of the filter"), address: ADDRESS.optional().describe("Mailbox; empty = filter of the whole account") },
+    requires: "email_filters_list",
+    async preview(ctx, { filter_name, address }) {
+      if (address) await ownDomain(ctx, domainOfAddress(address));
+      const before = await filterOf(ctx, filter_name, address);
+      if (!before) throw refuse(`No filter named "${filter_name}" (${address ?? "account"}).`);
+      return {
+        summary: `Supprimer le filtre « ${filter_name} » (${address ?? "tout le compte"})`,
+        details: [`Avant : ${describeFilter(before.def, before.raw)}`, "Après : aucun filtre de ce nom"],
+        undo: before.def ? filterUndoArgs(filter_name, address, before.def, before.enabled) : "remettre le filtre dans cPanel (il contient un réglage que cet outil ne sait pas écrire ; il est renvoyé tel quel dans le résultat)",
+        target: { text: `filtre « ${filter_name} » ${address ?? "compte"}` },
+      };
+    },
+    async run(ctx, { filter_name, address }) {
+      const before = await filterOf(ctx, filter_name, address);
+      await ctx.client.uapi("Email", "delete_filter", { filtername: filter_name, ...(address ? { account: address } : {}) });
+      return { filter: filter_name, scope: address ?? "account", deleted: true, previous: before ? before.def ?? before.raw : null };
+    },
+  },
+  {
+    name: "email_lists_modify",
+    simple: true,
+    title: "Make a mailing list public or private",
+    description: "Privacy of a Mailman list: private = hidden from the list directory, private archive, subscriptions approved by the administrator; public = shown, public archive, anyone can subscribe (with a confirmation email). Making it public is always asked",
+    input: {
+      list: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9._-]+(@[a-z0-9.-]+)?$/, "a list name, e.g. news or news@example.com").describe("List name (as email_lists_list shows it)"),
+      access: z.enum(["private", "public"]).describe("private or public"),
+    },
+    requires: "email_lists_list",
+    async preview(ctx, { list, access }) {
+      const lists = asList((await ctx.client.uapi("Email", "list_lists")).data);
+      const l = lists.find((x: any) => [x.list, x.listid, `${x.list}@${x.domain ?? ""}`].map((v) => String(v ?? "").toLowerCase()).includes(list.toLowerCase()));
+      if (!l) throw refuse(`No mailing list named "${list}".`);
+      const before = String(l.accesstype ?? "").toLowerCase();
+      if (before === access) throw refuse(`${list} is already ${access}.`);
+      return {
+        summary: `Liste ${l.list} : ${access === "private" ? "privée" : "publique"}`,
+        details: [`Avant : ${before || "inconnu"}`, access === "private" ? "Après : cachée de l'annuaire, archives privées, inscriptions validées par l'administrateur (avec e-mail de confirmation)" : "Après : visible dans l'annuaire, archives publiques, inscription libre (avec e-mail de confirmation)", "Les trois réglages sont remis à ces valeurs (cPanel ne permet pas de lire les anciens séparément)"],
+        undo: before === "private" || before === "public" ? `email_lists_modify avec list = "${l.list}" et access = "${before}"` : undefined,
+        target: { text: `liste ${l.list}` },
+        ...(access === "public" ? { alwaysAsk: "rend les archives de la liste lisibles par tous et ouvre les inscriptions à n'importe qui" } : {}),
+      };
+    },
+    async run(ctx, { list, access }) {
+      const lists = asList((await ctx.client.uapi("Email", "list_lists")).data);
+      const l = lists.find((x: any) => [x.list, x.listid, `${x.list}@${x.domain ?? ""}`].map((v) => String(v ?? "").toLowerCase()).includes(list.toLowerCase()));
+      const name = String(l?.list ?? list);
+      const v = access === "private" ? { advertised: "0", archive_private: "1", subscribe_policy: "3" } : { advertised: "1", archive_private: "0", subscribe_policy: "1" };
+      await ctx.client.uapi("Email", "set_list_privacy_options", { list: name, ...v });
+      const now = asList((await ctx.client.uapi("Email", "list_lists")).data).find((x: any) => String(x.list) === name);
+      return { list: name, access: now?.accesstype ?? access };
+    },
+  },
+);

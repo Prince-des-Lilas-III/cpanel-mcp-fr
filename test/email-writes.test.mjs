@@ -13,7 +13,7 @@ import { CpanelClient } from "../dist/cpanel.js";
 import { loadConfig } from "../dist/config.js";
 import { loadSettings } from "../dist/settings.js";
 import { connectionCtx } from "../dist/workspace.js";
-import { responderDates } from "../dist/writes.js";
+import { responderDates, filterBack } from "../dist/writes.js";
 
 function fakeMail() {
   const fwd = [{ dest: "contact@example.com", forward: "moi@example.com" }];
@@ -21,6 +21,15 @@ function fakeMail() {
   const responders = new Map([["conge@example.com", { subject: "Absent", from: "Moi", body: "Je suis absent.", is_html: 0, interval: 24, start: 1767000000, stop: 0, charset: "utf-8" }]]);
   const spam = { spam_enabled: 1, spam_box_enabled: 0, spam_auto_delete: 0, spam_auto_delete_score: 10, spam_status_changeable: 1 };
   let threshold = 5;
+  const filters = new Map(); // key "account|name" → { rules, actions, enabled }
+  const lists = [{ list: "news", domain: "example.com", listid: "news_example.com", accesstype: "public" }];
+  const fkey = (q) => `${q.get("account") ?? ""}|${q.get("filtername")}`;
+  const fromParams = (q) => {
+    const rules = [], actions = [];
+    for (let i = 1; q.get(`part${i}`); i++) rules.push({ part: q.get(`part${i}`), match: q.get(`match${i}`), val: q.get(`val${i}`), opt: q.get(`opt${i}`) ?? null });
+    for (let i = 1; q.get(`action${i}`); i++) actions.push({ action: q.get(`action${i}`), dest: q.get(`dest${i}`) ?? undefined });
+    return { rules, actions };
+  };
   let failOn = null;
   const calls = [];
   const ok = (data) => ({ result: { status: 1, data, errors: null, messages: null, metadata: {}, warnings: null } });
@@ -52,11 +61,19 @@ function fakeMail() {
       "Email/disable_spam_box": () => { spam.spam_box_enabled = 0; return ok(null); },
       "Email/add_spam_filter": () => { spam.spam_auto_delete = 1; spam.spam_auto_delete_score = Number(q.get("required_score")); return ok(null); },
       "Email/disable_spam_autodelete": () => { spam.spam_auto_delete = 0; return ok(null); },
+      "Email/list_filters": () => ok([...filters.entries()].filter(([k]) => k.startsWith((q.get("account") ?? "") + "|")).map(([k, f]) => ({ filtername: k.split("|")[1], enabled: f.enabled ? 1 : 0, rules: f.rules, actions: f.actions }))),
+      "Email/get_filter": () => { const f = filters.get(fkey(q)); return f ? ok({ filtername: q.get("filtername"), rules: f.rules, actions: f.actions }) : ko("no filter"); },
+      "Email/store_filter": () => { if (q.get("oldfiltername")) filters.delete(`${q.get("account") ?? ""}|${q.get("oldfiltername")}`); else if (filters.has(fkey(q))) return ko("A filter with that name already exists"); filters.set(fkey(q), { ...fromParams(q), enabled: true }); return ok({}); },
+      "Email/delete_filter": () => (filters.delete(fkey(q)) ? ok(null) : ko("no filter")),
+      "Email/disable_filter": () => { filters.get(fkey(q)).enabled = false; return ok(null); },
+      "Email/enable_filter": () => { filters.get(fkey(q)).enabled = true; return ok(null); },
+      "Email/list_lists": () => ok(lists),
+      "Email/set_list_privacy_options": () => { const l = lists.find((x) => x.list === q.get("list")); if (!l) return ko("no list"); l.accesstype = q.get("archive_private") === "1" ? "private" : "public"; l.last = Object.fromEntries(q); return ok(null); },
     };
     const h = routes[key];
     return new Response(JSON.stringify(h ? h() : { result: { status: 0, errors: [`Failed to load module “${key.split("/")[0]}”`] } }));
   };
-  return { f, fwd, defaults, responders, spam, calls, threshold: () => threshold, failOn: (k) => (failOn = k) };
+  return { f, fwd, defaults, responders, spam, calls, filters, lists, threshold: () => threshold, failOn: (k) => (failOn = k) };
 }
 
 async function connect({ approval = "connector_only", fake = fakeMail() } = {}) {
@@ -80,7 +97,7 @@ async function connect({ approval = "connector_only", fake = fakeMail() } = {}) 
   return { call, asked, fake, history, names: async () => (await client.listTools()).tools.map((t) => t.name) };
 }
 
-const NEW = ["email_forwarders_create", "email_forwarders_delete", "email_default_set", "email_autoresponders_set", "email_autoresponders_delete", "email_spam_set"];
+const NEW = ["email_forwarders_create", "email_forwarders_delete", "email_default_set", "email_autoresponders_set", "email_autoresponders_delete", "email_spam_set", "email_filters_set", "email_filters_delete", "email_lists_modify"];
 
 test("email write tools are offered when writing is on", async () => {
   const names = await (await connect()).names();
@@ -210,4 +227,64 @@ test("auto-responders: replacing keeps the planned dates unless new ones are giv
   assert.match((await c.call("email_autoresponders_set", { address: "vieux@example.com", subject: "Nouveau", body: "y" })).text, /kept from the current reply .* is in the past: give stop/);
   assert.equal((await c.call("email_autoresponders_set", { address: "vieux@example.com", subject: "Nouveau", body: "y", stop: "never" })).error, false);
   assert.equal((await c.call("email_autoresponders_set", { address: "vieux@example.com", subject: "x", body: "y", stop: "bientôt" })).error, true, "stop: a date or never");
+});
+
+test("filters: create with a move into a folder, replace with the previous given back, disable, delete; guards", async () => {
+  const c = await connect();
+  const mk = await c.call("email_filters_set", { filter_name: "Factures", address: "contact@example.com",
+    rules: [{ field: "subject", match: "contains", value: "facture", join: "or" }, { field: "from", match: "ends", value: "@banque.fr" }],
+    actions: [{ action: "move", target: "Factures" }, { action: "stop" }] });
+  assert.equal(mk.error, false, mk.text);
+  assert.equal(c.asked.length, 0);
+  const f = c.fake.filters.get("contact@example.com|Factures");
+  assert.deepEqual(f.rules.map((r) => [r.part, r.match, r.val, r.opt]), [["$header_subject:", "contains", "facture", "or"], ["$header_from:", "ends", "@banque.fr", null]]);
+  assert.deepEqual(f.actions, [{ action: "save", dest: "/home/demo/mail/example.com/contact/.Factures" }, { action: "finish", dest: undefined }]);
+  assert.match(JSON.stringify(mk.json), /email_filters_delete/);
+  const rep = await c.call("email_filters_set", { filter_name: "Factures", address: "contact@example.com", rules: [{ field: "subject", match: "contains", value: "invoice" }], actions: [{ action: "forward", target: "compta@example.org" }], enabled: false });
+  assert.equal(rep.error, false, rep.text);
+  assert.equal(c.asked.length, 0, "forward inside the account: not asked");
+  assert.deepEqual(rep.json.result.previous.actions, [{ action: "move", target: "Factures" }, { action: "stop" }]);
+  assert.match(rep.json.undo, /email_filters_set avec filter_name = "Factures", address = "contact@example.com", rules = \[/);
+  assert.equal(c.fake.filters.get("contact@example.com|Factures").enabled, false);
+  // always asked: discard, forward outside
+  await c.call("email_filters_set", { filter_name: "Pub", rules: [{ field: "spam_score", match: "above", value: "8" }], actions: [{ action: "discard" }] });
+  assert.equal(c.asked.length, 1); assert.match(c.asked[0], /supprimés sans être lus/);
+  assert.equal(c.fake.filters.get("|Pub").actions[0].dest, "/dev/null", "account-level filter, discard = /dev/null");
+  await c.call("email_filters_set", { filter_name: "Copie", address: "contact@example.com", rules: [{ field: "to", match: "is", value: "contact@example.com" }], actions: [{ action: "forward", target: "x@ailleurs.net" }] });
+  assert.equal(c.asked.length, 2); assert.match(c.asked[1], /extérieure au compte/);
+  // refusals
+  const bad = async (args, re) => assert.match((await c.call("email_filters_set", { filter_name: "X", address: "contact@example.com", rules: [{ field: "subject", match: "contains", value: "a" }], actions: [{ action: "stop" }], ...args })).text, re);
+  await bad({ actions: [{ action: "move", target: "../../etc" }] }, /folder name/);
+  await bad({ address: undefined, actions: [{ action: "move", target: "A" }] }, /needs address/);
+  await bad({ actions: [{ action: "forward", target: "|/bin/sh" }] }, /forward needs target/);
+  await bad({ actions: [{ action: "stop", target: "x" }] }, /takes no target/);
+  await bad({ rules: [{ field: "spam_score", match: "above", value: "beaucoup" }] }, /not a number/);
+  await bad({ address: "a@pas-a-moi.com" }, /not a domain/);
+  assert.equal((await c.call("email_filters_set", { filter_name: "X", rules: [{ field: "pipe", match: "is", value: "a" }], actions: [{ action: "stop" }] })).error, true, "unknown field refused by the schema");
+  assert.equal((await c.call("email_filters_set", { filter_name: "X", rules: [{ field: "subject", match: "is", value: "a" }], actions: [{ action: "pipe", target: "/bin/sh" }] })).error, true, "no pipe");
+  // delete gives the rules back
+  const del = await c.call("email_filters_delete", { filter_name: "Factures", address: "contact@example.com" });
+  assert.equal(del.error, false, del.text);
+  assert.deepEqual(del.json.result.previous.actions, [{ action: "forward", target: "compta@example.org" }]);
+  assert.match(del.json.undo, /enabled = false/);
+  assert.ok(!c.fake.filters.has("contact@example.com|Factures"));
+  assert.match((await c.call("email_filters_delete", { filter_name: "Factures", address: "contact@example.com" })).text, /No filter named/);
+  // a filter the tool cannot write is described, not lost
+  assert.equal(filterBack({ rules: [{ part: "$header_subject:", match: "is", val: "a" }], actions: [{ action: "pipe", dest: "|/x" }] }), null);
+  assert.deepEqual(filterBack({ rules: [{ part: "foranyaddress $h_to:,$h_cc:,$h_bcc:", match: "contains", val: "a", opt: "null" }], actions: [{ action: "save", dest: "/dev/null" }] }),
+    { rules: [{ field: "any_recipient", match: "contains", value: "a", join: "and" }], actions: [{ action: "discard" }] });
+});
+
+test("mailing list privacy: private without asking, public always asked, nothing to change, unknown list", async () => {
+  const c = await connect();
+  const r = await c.call("email_lists_modify", { list: "news", access: "private" });
+  assert.equal(r.error, false, r.text);
+  assert.equal(c.asked.length, 0);
+  assert.deepEqual({ ...c.fake.lists[0].last }, { list: "news", advertised: "0", archive_private: "1", subscribe_policy: "3" });
+  assert.match(r.json.undo, /access = "public"/);
+  assert.match((await c.call("email_lists_modify", { list: "news@example.com", access: "private" })).text, /already private/);
+  await c.call("email_lists_modify", { list: "news", access: "public" });
+  assert.equal(c.asked.length, 1); assert.match(c.asked[0], /archives de la liste lisibles par tous/);
+  assert.deepEqual({ ...c.fake.lists[0].last }, { list: "news", advertised: "1", archive_private: "0", subscribe_policy: "1" });
+  assert.match((await c.call("email_lists_modify", { list: "autre", access: "private" })).text, /No mailing list named/);
 });

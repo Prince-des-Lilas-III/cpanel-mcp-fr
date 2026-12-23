@@ -12,6 +12,22 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Added
 - The GitHub wiki is a copy of `README.md` and `docs/`, updated at each change on `main` (`.github/workflows/wiki.yml`). Edit `docs/`, not the wiki.
 
+## 0.36.0 — 2026-12-23
+
+Level 1, group 3 of the planning document (second part): email filters and mailing list privacy. Group 3 is now complete in code.
+
+### Added
+- `email_filters_set` (filter_name\*, address, rules\*, actions\*, enabled): creates or replaces a filter of a mailbox, or of the whole account without `address` (`Email::store_filter`; a filter of the same name is replaced with `oldfiltername`, as cPanel's own editor does). Rules (1 to 10): `field` = from, to, subject, reply_to, body, headers, any_recipient, spam_score, spam_bar, spam_status, list_id (mapped to cPanel's `$header_from:`, `foranyaddress $h_to:,$h_cc:`, `$h_x-Spam-Score:`…); `match` = contains, not_contains, is, begins, not_begins, ends, not_ends, matches, not_matches, above, not_above, below, not_below (numbers only for the last four); `value` up to 200 characters; `join` = and / or with the next rule. Actions (1 to 5): `move` into a folder of the mailbox (`save` into `~/mail/<domain>/<user>/.<folder>`; mailbox filters only; folder name without `/`), `forward` to one address (`deliver`), `reject` with a one-line message to the sender (`fail`), `discard` (`save` to `/dev/null`, as cPanel's "Discard Message"), `stop` (`finish`). Piping to a program is never offered. `enabled = false` turns it off after storing (`Email::disable_filter`), `true` turns a disabled one back on (`Email::enable_filter`). *Always asked*: `discard` (mail deleted unread) and forwarding to an address outside the account's domains. When a filter is replaced, its previous rules and actions are returned under `previous` and the undo repeats them in the tool's own words; a previous filter holding something the tool does not write (pipe, unknown folder path) is described and returned as cPanel gave it.
+- `email_filters_delete` (filter_name\*, address): deletes one filter (`Email::delete_filter`); refused if it does not exist; its rules, actions and enabled state are returned under `previous` and given as undo.
+- `email_lists_modify` (list\*, access\* = private | public): privacy of a Mailman list (`Email::set_list_privacy_options`). private = hidden from the list directory, private archive, subscriptions approved by the administrator with a confirmation email (advertised 0, archive_private 1, subscribe_policy 3); public = shown, public archive, anyone can subscribe with a confirmation email (1, 0, 1). The list is found by name, list id or name@domain; refused if unknown or already in that state. cPanel cannot read the three settings separately, so all three are set and the undo gives back the previous access (public or private). *Always asked*: making a list public. The planned `delegates` parameter is not offered: the cPanel API (UAPI) has no function to manage list administrators.
+- Exported helper `filterBack` (a cPanel filter back into the tool's own words).
+
+### Not checked on the real server yet
+- The test account has no filter and no mailing list (creating a list needs a password: level 2), so `email_lists_modify` can only be tried on an account that has one.
+
+### Tests
+- `test/email-writes.test.mjs`: 2 new tests (fake cPanel keeping filters and lists): filter with two rules joined by "or", move into a folder (exact path) and stop; replace with forward inside the account (not asked), `previous` and undo, disable; discard and forward outside always asked; account-level discard = `/dev/null`; refusals (folder with `..`, move without mailbox, forward to a pipe, target on stop, number expected, foreign domain, unknown field, pipe action); delete with `previous` and `enabled = false` in the undo; `filterBack` on a pipe (null) and on cPanel's "any recipient with bcc" form. List: private without asking (exact parameters), already private, public asked (exact parameters), unknown list. 145 tests.
+
 ## 0.35.1 — 2026-12-23
 
 Fixes found during the real-server check of level 1, groups 2 and 3 (part 1).

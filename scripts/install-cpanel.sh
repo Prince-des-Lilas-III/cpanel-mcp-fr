@@ -13,7 +13,9 @@
 #   5. runs `remote-setup`: you type the owner password yourself (not shown)
 #   6. restarts the application and checks the address
 #
-# Options: --dir <folder> (subdomain folder), --node <major> (Node.js version), --yes (no confirmation)
+# Options: --dir <folder> (subdomain folder), --node <major> (Node.js version), --yes (no confirmation),
+#          --managed-account (recommended on o2switch: the connector runs in a separate account, a "Lune", and
+#          manages your main account; you give its host, user and an API token of it, typed without being shown)
 set -euo pipefail
 # Normal rights for web folders (Apache must enter the subdomain folder); secrets get 600/700 explicitly below.
 umask 022
@@ -21,7 +23,7 @@ umask 022
 APP_ROOT_NAME="cpanel-mcp-fr"
 APP_ROOT="$HOME/$APP_ROOT_NAME"
 CONFIG="${CPANEL_MCP_CONFIG:-$HOME/.config/cpanel-mcp-fr/config.json}"
-DOMAIN="" DIR="" NODE_MAJOR="" ASSUME_YES=0
+DOMAIN="" DIR="" NODE_MAJOR="" ASSUME_YES=0 MANAGED=0
 
 say()  { printf '\033[1m▸ %s\033[0m\n' "$*"; }
 ok()   { printf '  ✓ %s\n' "$*"; }
@@ -33,7 +35,8 @@ while [ $# -gt 0 ]; do
     --dir) DIR="${2:-}"; shift 2 ;;
     --node) NODE_MAJOR="${2:-}"; shift 2 ;;
     --yes|-y) ASSUME_YES=1; shift ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    --managed-account) MANAGED=1; shift ;;
+    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
     -*) die "Unknown option: $1" ;;
     *) DOMAIN="$1"; shift ;;
   esac
@@ -104,7 +107,8 @@ cpanel-mcp-fr — remote installation
   Subdomain        $DOMAIN $( [ "$EXISTS" = yes ] && echo "(exists, kept)" || echo "(created in ~/$DIR)")
   Certificate      AutoSSL for $DOMAIN
   Application      ~/$APP_ROOT_NAME, Node.js $NODE_MAJOR, startup file app.cjs
-  cPanel API token $( [ "$HAS_TOKEN" = yes ] && echo "already in the settings file (kept)" || echo "new dedicated token, 1 year, saved without being shown")
+  cPanel API token $( [ "$HAS_TOKEN" = yes ] && echo "already in the settings file (kept)" || { [ "$MANAGED" = 1 ] && echo "token of your MAIN account, typed by you (not shown), checked, saved" || echo "new dedicated token, 1 year, saved without being shown"; })
+  Managed account  $( [ "$MANAGED" = 1 ] && echo "another account (you give its host and user)" || echo "this account ($(id -un))")
   Settings file    $CONFIG (mode 600)
 Nothing is deleted. You will type the owner password yourself.
 
@@ -180,6 +184,44 @@ fi
 say "4/6 cPanel API token"
 mkdir -p "$(dirname "$CONFIG")"; chmod 700 "$(dirname "$CONFIG")"
 if [ "$HAS_TOKEN" = yes ]; then ok "already in the settings file"
+elif [ "$MANAGED" = 1 ]; then
+  # The connector runs here (a separate account) and manages your MAIN account through its API.
+  echo "  In the cPanel of your MAIN account: Security › Manage API Tokens › Create (with an expiry date)."
+  read -r -p "  Main account server (e.g. yourserver.o2switch.net): " M_HOST
+  read -r -p "  Main account user name: " M_USER
+  read -r -p "  Name you gave that token (for its protection, optional): " M_TOKEN_NAME
+  printf '  Paste the token (not shown): '
+  # Read without echo; the token then goes to Python through a pipe: never on screen, in argv, the environment or the history.
+  IFS= read -rs M_TOKEN; echo
+  [ -n "$M_HOST" ] && [ -n "$M_USER" ] && [ -n "$M_TOKEN" ] || die "Server, user and token are needed."
+  printf '%s\n' "$M_TOKEN" | python3 -c "
+import json,os,sys,ssl,urllib.request,urllib.error
+tok=sys.stdin.readline().strip()
+path,host,user,name=sys.argv[1:5]
+host=host.strip().replace('https://','').split('/')[0].split(':')[0]
+req=urllib.request.Request(f'https://{host}:2083/execute/Variables/get_user_information',headers={'Authorization':f'cpanel {user}:{tok}'})
+try:
+    with urllib.request.urlopen(req,timeout=20,context=ssl.create_default_context()) as r: d=json.load(r)
+except urllib.error.HTTPError as e:
+    if e.code in (401,403): sys.exit('Token refused by cPanel for '+user+'@'+host+' (check the user name and the token).')
+    sys.exit('Cannot check the token on '+host+': HTTP '+str(e.code))
+except Exception as e:
+    sys.exit('Cannot check the token on '+host+': '+str(e).replace(tok,'[masked]'))
+res=d.get('result',d)
+if res.get('status')!=1 or (res.get('data') or {}).get('user')!=user:
+    sys.exit('Token refused by cPanel for '+user+'@'+host+'.')
+try: cfg=json.load(open(path))
+except Exception: cfg={}
+cfg['cpanel']={'host':host,'username':user,'api_token':tok}
+if name.strip():
+    cp=cfg.setdefault('connector_protection',{})
+    cp['token_names']=sorted(set(cp.get('token_names') or [])|{name.strip()})
+fd=os.open(path+'.tmp',os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+with os.fdopen(fd,'w') as f: json.dump(cfg,f,indent=2); f.write('\n')
+os.replace(path+'.tmp',path); os.chmod(path,0o600)
+print('  ✓ token checked with cPanel and saved for '+user+'@'+host)
+" "$CONFIG" "$M_HOST" "$M_USER" "$M_TOKEN_NAME" || die "API token step failed."
+  unset M_TOKEN
 else
   TOKEN_NAME="cpanel-mcp-fr-$(date +%Y%m%d%H%M)"
   EXPIRES=$(( $(date +%s) + 365*86400 ))

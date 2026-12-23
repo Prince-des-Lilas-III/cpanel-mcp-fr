@@ -57,6 +57,7 @@ test("classification: read commands without risk, anything else risky, the conne
   for (const c of ["rm -rf tmp", "ls; rm x", "ls | sh", "cat .env", "cat public_html/wp-config.php", "cat /etc/passwd", "git push", "git branch new", "find public_html -name x -delete", "npm install", "ls $HOME", "echo hi > f", "php artisan migrate", "curl https://example.org"]) assert.equal(await k(c), "risky", c);
   for (const c of ["cat ~/.config/cpanel-mcp-fr/config.json", "rm -rf ~", "grep -r token .", "du -sh ~", "find . -name x -delete", `cat ${home}/.config/cpanel-mcp-fr/terminal.log`]) assert.equal(await k(c), "connector", c);
   assert.equal(await k("ls", join(home, ".config/cpanel-mcp-fr")), "connector", "running inside the connector's folder");
+  assert.equal((await classify(ctx, "ls ~/.config/cpanel-mcp-fr", home)).notes.length, 1, "one reason per folder");
 });
 
 test("secrets are masked in the output", () => {

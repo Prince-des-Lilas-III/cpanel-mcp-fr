@@ -119,7 +119,13 @@ export async function classify(ctx: Context, command: string, cwd: string): Prom
   const first = w?.[0] ?? "";
   const recursive = !SAFE_COMMANDS.has(first) || ["find", "du", "tree"].includes(first) || (w ?? []).some((a) => /^-[a-zA-Z]*[rR]/.test(a) || a === "--recursive");
   const more = pathsInCmd.length ? await connectorConflicts(ctx, { paths: pathsInCmd, recursive }) : [];
-  const touches = [...new Set([...connector, ...more])];
+  // One reason per connector folder (the text check and the path check often name the same one).
+  const byFolder = new Map<string, string>();
+  for (const m of [...connector, ...more]) {
+    const key = m.split(" ").pop() ?? m;
+    if (!byFolder.has(key)) byFolder.set(key, m);
+  }
+  const touches = [...byFolder.values()];
   if (touches.length) return { kind: "connector", notes: touches };
 
   if (!command.trim()) return { kind: "risky", notes: ["empty command"] };

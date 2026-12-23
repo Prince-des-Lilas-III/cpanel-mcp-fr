@@ -643,6 +643,34 @@ Par défaut, le serveur tourne sur votre ordinateur (mode local, `stdio`). En **
 
 **Le piège à connaître :** n'acceptez la page d'autorisation **que si vous venez de cliquer sur « Connecter » dans votre assistant**. Si quelqu'un vous envoie un lien vers cette page et que vous tapez votre mot de passe, c'est son compte d'IA qui obtient l'accès. La page le rappelle et affiche l'adresse où l'accès sera envoyé : vérifiez qu'elle correspond à votre assistant.
 
+### Recommandé : installer le connecteur dans un compte séparé (Lune o2switch)
+
+Installé dans le même compte que vos sites, le connecteur partage leur utilisateur système : une faille dans un site permettrait de lire son jeton cPanel et ses connexions. Et son adresse serait un sous-domaine du domaine de vos clients. Mieux vaut un **compte séparé** :
+
+- chez o2switch, une **Lune** (sous-compte cPanel cloisonné, inclus selon la formule) ;
+- comme adresse, le **domaine technique gratuit** de ce compte (`<utilisateur>.odns.fr`, visible dans son cPanel), par exemple `mcp.<utilisateur>.odns.fr` : aucun nom de domaine à acheter, rien de commun avec vos sites.
+
+Le connecteur gère alors votre compte principal à distance, avec un jeton d'API de ce compte. Un site piraté ne peut plus atteindre ses fichiers.
+
+1. **Créer la Lune** dans l'espace client o2switch, puis ouvrir son cPanel. Activer la double authentification (son nom d'utilisateur apparaît dans l'adresse technique).
+2. **Créer un jeton dans le compte principal** : cPanel du compte principal › Sécurité › Manage API Tokens › Create, avec une date d'expiration. Gardez-le pour l'étape 4 ; ne le collez nulle part ailleurs.
+3. **Dans le Terminal de la Lune** :
+   ```sh
+   git clone https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr.git ~/cpanel-mcp-fr
+   bash ~/cpanel-mcp-fr/scripts/install-cpanel.sh mcp.<utilisateur>.odns.fr --managed-account
+   ```
+4. Le script demande le serveur et l'utilisateur du **compte principal**, le nom du jeton (pour le protéger) et le jeton lui-même (tapé sans affichage). Il le vérifie auprès de cPanel avant de l'enregistrer (droits 600), puis continue comme d'habitude (certificat, application, mot de passe du propriétaire, tests).
+5. Si Let's Encrypt refuse un sous-domaine en `odns.fr`, créez dans la zone DNS de la Lune un enregistrement CAA pour ce sous-domaine (`0 issue "letsencrypt.org"`), puis relancez le script.
+
+Le **terminal** n'est pas proposé dans ce mode : il lancerait les commandes dans la Lune, pas dans le compte géré. L'accès au compte principal par SSH viendra avec les sessions du terminal.
+
+#### Déplacer une installation existante vers une Lune
+
+1. Installez dans la Lune (étapes ci-dessus) et vérifiez que `https://mcp.<utilisateur>.odns.fr/` répond.
+2. Dans votre assistant, supprimez l'ancien connecteur et ajoutez `https://mcp.<utilisateur>.odns.fr/mcp`.
+3. Dans le cPanel du compte principal : Manage API Tokens › révoquez l'**ancien** jeton (celui de l'ancienne installation, `cpanel-mcp-fr-…`).
+4. Toujours dans le compte principal : Setup Node.js App › supprimez l'application `cpanel-mcp-fr`, puis Sous-domaines › supprimez l'ancien sous-domaine, et enfin, dans le Gestionnaire de fichiers, les dossiers `~/cpanel-mcp-fr`, `~/.config/cpanel-mcp-fr` et celui de l'ancien sous-domaine.
+
 ### Installation rapide (un script)
 
 Dans le Terminal cPanel (hébergeurs avec « Setup Node.js App », comme o2switch) :

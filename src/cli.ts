@@ -1,3 +1,4 @@
+import { userInfo } from "node:os";
 // Commands for the remote (HTTP) mode:
 //   cpanel-mcp-fr remote          start the HTTP server
 //   cpanel-mcp-fr remote-setup    set the public address and the owner password (asked in the terminal, hidden)
@@ -60,7 +61,13 @@ export async function runRemote() {
   if (settings.terminal.enabled || writeEnabled(ctx)) {
     if (!settings.remote.publicUrl) throw new Error("remote.public_url is missing. Run: cpanel-mcp-fr remote-setup");
     ctx.approvals = new TerminalService(ctx, settings.remote.publicUrl, dirname(settings.remote.statePath));
-    if (settings.terminal.enabled) {
+    // The terminal runs commands as the connector's own system user. Installed in a separate account
+    // (an o2switch "Lune") that manages another one, it would act on the wrong account: not offered.
+    const sameAccount = userInfo().username === ctx.cfg.username;
+    if (settings.terminal.enabled && !sameAccount) {
+      say(`terminal not offered: the connector runs as "${userInfo().username}" but manages "${ctx.cfg.username}" (separate account); commands would not reach the managed account`);
+    }
+    if (settings.terminal.enabled && sameAccount) {
       ctx.terminal = ctx.approvals;
       say(`terminal enabled: every command needs the owner's approval on ${settings.remote.publicUrl}/approve/…`);
     }

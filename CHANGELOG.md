@@ -3,6 +3,16 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.27.2 — 2026-12-23
+
+### Added
+- `install-cpanel.sh --managed-account`: install the connector in a separate account (an o2switch "Lune", reachable on its free technical domain) that manages your main account. The script asks for the main account's server, user, token name and token (typed without being shown), checks the token with cPanel before saving it (mode 600) and protects it.
+- README: recommended separate-account install and how to move an existing install.
+
+### Changed
+- The terminal is not offered when the connector runs as another system user than the managed account (commands would not reach it).
+- Terminal: one reason per connector folder in approval requests (no more near-duplicates).
+
 ## 0.27.1 — 2026-12-22
 
 ### Fixed

@@ -645,6 +645,34 @@ By default the server runs on your computer (local mode, `stdio`). In **remote m
 
 **The one trap:** only approve the consent page **if you just clicked "Connect" in your assistant yourself**. If someone sends you a link to that page and you type your password, their AI account gets the access. The page says so and shows where the access will be sent: check that it matches your assistant.
 
+### Recommended: install the connector in a separate account (o2switch "Lune")
+
+Installed in the same account as your sites, the connector shares their system user: a flaw in a site would let someone read its cPanel token and connections. And its address would be a subdomain of your customers' domain. A **separate account** is better:
+
+- at o2switch, a **Lune** (an isolated cPanel sub-account, included depending on the plan);
+- as address, that account's **free technical domain** (`<user>.odns.fr`, shown in its cPanel), e.g. `mcp.<user>.odns.fr`: no domain name to buy, nothing shared with your sites.
+
+The connector then manages your main account remotely, with an API token of that account. A hacked site can no longer reach its files.
+
+1. **Create the Lune** in the o2switch customer area, then open its cPanel. Turn on two-factor authentication (its user name shows in the technical address).
+2. **Create a token in the main account**: main account's cPanel › Security › Manage API Tokens › Create, with an expiry date. Keep it for step 4; paste it nowhere else.
+3. **In the Lune's Terminal**:
+   ```sh
+   git clone https://github.com/Prince-des-Lilas-III/cpanel-mcp-fr.git ~/cpanel-mcp-fr
+   bash ~/cpanel-mcp-fr/scripts/install-cpanel.sh mcp.<user>.odns.fr --managed-account
+   ```
+4. The script asks for the **main account**'s server and user, the token's name (to protect it) and the token itself (typed without being shown). It checks it with cPanel before saving it (mode 600), then goes on as usual (certificate, application, owner password, checks).
+5. If Let's Encrypt refuses an `odns.fr` subdomain, add a CAA record for that subdomain in the Lune's DNS zone (`0 issue "letsencrypt.org"`), then run the script again.
+
+The **terminal** is not offered in this mode: it would run commands in the Lune, not in the managed account. Access to the main account over SSH will come with terminal sessions.
+
+#### Moving an existing install to a Lune
+
+1. Install in the Lune (steps above) and check that `https://mcp.<user>.odns.fr/` answers.
+2. In your assistant, remove the old connector and add `https://mcp.<user>.odns.fr/mcp`.
+3. In the main account's cPanel: Manage API Tokens › revoke the **old** token (the old install's, `cpanel-mcp-fr-…`).
+4. Still in the main account: Setup Node.js App › delete the `cpanel-mcp-fr` application, then Subdomains › delete the old subdomain, and last, in the File Manager, the folders `~/cpanel-mcp-fr`, `~/.config/cpanel-mcp-fr` and the old subdomain's folder.
+
 ### Quick install (one script)
 
 In the cPanel Terminal (hosts with "Setup Node.js App", like o2switch):

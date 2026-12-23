@@ -3,6 +3,11 @@
 All notable changes to cpanel-mcp-fr. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may add tools or change behaviour.
 The Git history was rewritten on 2026-12-22 to remove personal data, so this file is the reference for what changed.
 
+## 0.30.2 — 2026-12-23
+
+### Fixed
+- Remote mode: an assistant no longer has to sign in again after an update. When the connector restarted while an assistant was renewing its token, the answer was lost; the assistant sent the old refresh token again and it was refused as "already used". Now, within 2 minutes and while the new tokens were never used, the old refresh token gives new tokens and those never received are cancelled. Later, or once the new tokens were used, it is still treated as theft and the connection is revoked.
+
 ## 0.30.1 — 2026-12-23
 
 ### Added

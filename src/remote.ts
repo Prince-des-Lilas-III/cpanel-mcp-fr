@@ -36,7 +36,10 @@ export const SCOPE = "cpanel:read";
 const CODE_TTL = 5 * 60; // seconds
 const PENDING_TTL = 10 * 60; // seconds to fill the consent page
 const MAX_CLIENTS = 20;
-const REFRESH_REUSE_GRACE = 30; // seconds
+// An exchanged refresh token presented again within this time, while the tokens it gave were never used, is a
+// retry after a lost answer (e.g. the connector restarting during an update): new tokens are given, those never
+// received are cancelled. Later, or once the new tokens were used, it is treated as theft.
+const REFRESH_REUSE_GRACE = 120; // seconds
 
 // ---------------------------------------------------------------- password
 
@@ -146,7 +149,10 @@ interface TokenRecord {
   scopes: string[];
   exp: number;
   family: string;
-  usedAt?: number; // refresh tokens: set once exchanged (kept to detect reuse)
+  usedAt?: number; // refresh tokens: set once exchanged (kept to detect reuse); access tokens: first use
+  /** Refresh token: hashes of the tokens it was exchanged for */
+  next?: string;
+  nextAccess?: string;
 }
 interface ClientRecord extends OAuthClientInformationFull {
   last_used_at?: number;
@@ -461,7 +467,17 @@ export class OwnerAuthProvider implements OAuthServerProvider {
     const r = this.state.data.refresh[key];
     if (!r || r.exp < now() || r.clientId !== client.client_id) throw new InvalidGrantError("Invalid refresh token");
     if (r.usedAt) {
-      if (now() - r.usedAt > REFRESH_REUSE_GRACE) {
+      const child = r.next ? this.state.data.refresh[r.next] : undefined;
+      const childAccess = r.nextAccess ? this.state.data.access[r.nextAccess] : undefined;
+      const lostAnswer = now() - r.usedAt <= REFRESH_REUSE_GRACE && !!child && !child.usedAt && !childAccess?.usedAt;
+      if (lostAnswer) {
+        // The client never got (or never used) the tokens of the first exchange: cancel them, give new ones.
+        delete this.state.data.refresh[r.next!];
+        if (r.nextAccess) delete this.state.data.access[r.nextAccess];
+        log(`refresh token sent again by ${client.client_name ?? client.client_id} (answer probably lost): new tokens given`);
+        return this.rotate(r, client.client_id);
+      }
+      if (now() - r.usedAt > REFRESH_REUSE_GRACE || child?.usedAt || childAccess?.usedAt) {
         // A refresh token that was already exchanged is presented again: it may have been stolen.
         this.state.revokeFamily(r.family);
         this.state.save();
@@ -469,10 +485,18 @@ export class OwnerAuthProvider implements OAuthServerProvider {
       }
       throw new InvalidGrantError("Refresh token already used");
     }
+    return this.rotate(r, client.client_id);
+  }
+
+  private rotate(r: TokenRecord, clientId: string): OAuthTokens {
     r.usedAt = now();
     const fam = this.state.data.families[r.family];
     if (fam) fam.last_used = now();
-    return this.issue(client.client_id, r.scopes, r.family);
+    const t = this.issue(clientId, r.scopes, r.family);
+    r.next = sha256(t.refresh_token!);
+    r.nextAccess = sha256(t.access_token);
+    this.state.save();
+    return t;
   }
 
   private issue(clientId: string, scopes: string[], family: string): OAuthTokens {
@@ -504,6 +528,10 @@ export class OwnerAuthProvider implements OAuthServerProvider {
     const a = this.state.data.access[sha256(t)];
     if (!a || a.exp < now() || !this.state.data.families[a.family]) throw new InvalidTokenError("Invalid or expired token");
     const fam = this.state.data.families[a.family];
+    if (!a.usedAt) {
+      a.usedAt = now();
+      this.state.save();
+    }
     if (now() - fam.last_used > 60) {
       fam.last_used = now();
       this.state.save();

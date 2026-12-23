@@ -233,25 +233,42 @@ test("owner refusal sends access_denied to the client", async () => {
   }
 });
 
-test("refresh tokens rotate; reusing an old one revokes the connection", async () => {
+test("refresh tokens rotate; a retry after a lost answer gets new tokens; real reuse revokes the connection", async () => {
   const s = await start();
   try {
     const t = await fullAuth(s.base);
     const r1 = await token(s.base, { grant_type: "refresh_token", refresh_token: t.tokens.refresh_token, client_id: t.client.client_id });
     assert.equal(r1.status, 200);
     assert.notEqual(r1.json.refresh_token, t.tokens.refresh_token);
-    // Immediate retry (network hiccup): refused, connection kept.
+    // The answer was lost (connector restarting): the client sends the old refresh token again, never having used r1.
     const retry = await token(s.base, { grant_type: "refresh_token", refresh_token: t.tokens.refresh_token, client_id: t.client.client_id });
-    assert.equal(retry.json.error, "invalid_grant");
-    assert.equal(await callTool(s.base, r1.json.access_token), "pong");
-    // Later reuse: treated as theft, everything from this approval is revoked.
-    for (const r of Object.values(s.state.data.refresh)) if (r.usedAt) r.usedAt -= 120;
+    assert.equal(retry.status, 200, JSON.stringify(retry.json));
+    assert.notEqual(retry.json.refresh_token, r1.json.refresh_token);
+    const lost = await fetch(`${s.base}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${r1.json.access_token}`, "Content-Type": "application/json" }, body: "{}" });
+    assert.equal(lost.status, 401, "the tokens never received are cancelled");
+    assert.equal((await token(s.base, { grant_type: "refresh_token", refresh_token: r1.json.refresh_token, client_id: t.client.client_id })).json.error, "invalid_grant");
+    assert.equal(await callTool(s.base, retry.json.access_token), "pong", "the connection is kept");
+    // Once the new tokens were used, the old refresh token coming back is theft: everything is revoked.
+    const reuse = await token(s.base, { grant_type: "refresh_token", refresh_token: t.tokens.refresh_token, client_id: t.client.client_id });
+    assert.equal(reuse.json.error, "invalid_grant");
+    const after = await fetch(`${s.base}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${retry.json.access_token}`, "Content-Type": "application/json" }, body: "{}" });
+    assert.equal(after.status, 401);
+  } finally {
+    await s.close();
+  }
+});
+
+test("refresh token reused after the grace time: theft, connection revoked", async () => {
+  const s = await start();
+  try {
+    const t = await fullAuth(s.base);
+    const r1 = await token(s.base, { grant_type: "refresh_token", refresh_token: t.tokens.refresh_token, client_id: t.client.client_id });
+    for (const r of Object.values(s.state.data.refresh)) if (r.usedAt) r.usedAt -= 600;
     const reuse = await token(s.base, { grant_type: "refresh_token", refresh_token: t.tokens.refresh_token, client_id: t.client.client_id });
     assert.equal(reuse.json.error, "invalid_grant");
     const after = await fetch(`${s.base}/mcp`, { method: "POST", headers: { Authorization: `Bearer ${r1.json.access_token}`, "Content-Type": "application/json" }, body: "{}" });
     assert.equal(after.status, 401);
-    const r2 = await token(s.base, { grant_type: "refresh_token", refresh_token: r1.json.refresh_token, client_id: t.client.client_id });
-    assert.equal(r2.json.error, "invalid_grant");
+    assert.equal((await token(s.base, { grant_type: "refresh_token", refresh_token: r1.json.refresh_token, client_id: t.client.client_id })).json.error, "invalid_grant");
   } finally {
     await s.close();
   }

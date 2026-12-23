@@ -645,7 +645,7 @@ By default the server runs on your computer (local mode, `stdio`). In **remote m
 | Issuer identification (RFC 9207) | Every authorization response carries `iss`, so an assistant can check it comes from your server. |
 | Fixed access keys (optional) | For software without OAuth: one named key per program, valid 1 to 365 days, stored hashed, revocable on its own. |
 | Owner password | Stored as a scrypt hash, never in clear. 5 wrong tries from one IP address = 15-minute lockout; 20 wrong tries in an hour = page locked for everyone for an hour. |
-| Short, watched tokens | Access token valid 1 hour, refresh token 30 days, replaced at each use. An old refresh token presented again is treated as theft: the connection is cut. Tokens are stored hashed. |
+| Short, watched tokens | Access token valid 1 hour, refresh token 30 days, replaced at each use. An old refresh token presented again is treated as theft: the connection is cut — except within 2 minutes while the new tokens were never used (answer lost, e.g. during a restart): new tokens are given and the unreceived ones cancelled. Tokens are stored hashed. |
 | IP allow list (optional) | `/mcp` and `/token` only answer Anthropic's servers (`160.79.104.0/21`), so a stolen token is useless elsewhere. |
 | Self-protection | The server's folder, its settings file and `nodevenv` are added to the deny list: the `files_*` tools cannot read the cPanel token. |
 | Read-only | As in local mode, v1 changes nothing. |

@@ -13,6 +13,7 @@ import { CpanelClient } from "../dist/cpanel.js";
 import { loadConfig } from "../dist/config.js";
 import { loadSettings } from "../dist/settings.js";
 import { connectionCtx } from "../dist/workspace.js";
+import { responderDates } from "../dist/writes.js";
 
 function fakeMail() {
   const fwd = [{ dest: "contact@example.com", forward: "moi@example.com" }];
@@ -144,7 +145,8 @@ test("auto-responders: create, replace with previous returned, interval 0 asked,
   assert.equal(rep.error, false, rep.text);
   assert.equal(rep.json.result.previous.body, "Je suis absent.");
   assert.equal(c.fake.responders.get("conge@example.com").from, "Moi", "sender name kept");
-  assert.equal(c.fake.responders.get("conge@example.com").stop, 0, "no stop = never");
+  assert.equal(c.fake.responders.get("conge@example.com").stop, 0, "no stop kept from the reply it replaces (none)");
+  assert.equal(c.fake.responders.get("conge@example.com").start, 1767000000, "start kept from the reply it replaces");
   await c.call("email_autoresponders_set", { address: "conge@example.com", subject: "Congés", body: "Retour le 5.", interval_hours: 0 });
   assert.equal(c.asked.length, 1);
   assert.match(c.asked[0], /boucle/);
@@ -186,4 +188,26 @@ test("spam settings: harmless changes run, turning off and auto-delete asked, pa
   assert.match((await off.call("email_spam_set", { auto_delete_score: 9 })).text, /needs auto_delete = true/);
   off.fake.spam.spam_status_changeable = 0;
   assert.match((await off.call("email_spam_set", { spam_box: true })).text, /does not let this account/);
+});
+
+test("auto-responders: replacing keeps the planned dates unless new ones are given; never clears the end", async () => {
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const planned = { start: now / 1000 + 7 * 86400, stop: now / 1000 + 14 * 86400 };
+  assert.deepEqual(responderDates(planned, undefined, undefined, now), planned, "a holiday reply planned next week stays planned");
+  assert.deepEqual(responderDates(null, undefined, undefined, now), { start: now / 1000, stop: 0 }, "new reply: now, no end");
+  assert.equal(responderDates(planned, undefined, "never", now).stop, 0);
+  assert.equal(responderDates(planned, "2026-12-25T00:00:00Z", undefined, now).start, Date.parse("2026-12-25T00:00:00Z") / 1000);
+  const c = await connect();
+  const start = Math.floor(Date.now() / 1000) + 7 * 86400, stop = start + 7 * 86400;
+  c.fake.responders.set("vacances@example.com", { subject: "Absent", from: "Moi", body: "Absent.", is_html: 0, interval: 24, start, stop });
+  const r = await c.call("email_autoresponders_set", { address: "vacances@example.com", subject: "Absent (corrigé)", body: "Absent du 30 au 6." });
+  assert.equal(r.error, false, r.text);
+  assert.equal(c.fake.responders.get("vacances@example.com").start, start, "still starts next week");
+  assert.equal(c.fake.responders.get("vacances@example.com").stop, stop);
+  await c.call("email_autoresponders_set", { address: "vacances@example.com", subject: "Absent", body: "x", stop: "never" });
+  assert.equal(c.fake.responders.get("vacances@example.com").stop, 0);
+  c.fake.responders.set("vieux@example.com", { subject: "Ancien", from: "Moi", body: "x", is_html: 0, interval: 24, start: 1700000000, stop: 1700100000 });
+  assert.match((await c.call("email_autoresponders_set", { address: "vieux@example.com", subject: "Nouveau", body: "y" })).text, /kept from the current reply .* is in the past: give stop/);
+  assert.equal((await c.call("email_autoresponders_set", { address: "vieux@example.com", subject: "Nouveau", body: "y", stop: "never" })).error, false);
+  assert.equal((await c.call("email_autoresponders_set", { address: "vieux@example.com", subject: "x", body: "y", stop: "bientôt" })).error, true, "stop: a date or never");
 });

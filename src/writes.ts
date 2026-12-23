@@ -174,6 +174,7 @@ export function registerWriteTools(server: McpServer, ctx: Context, tools: Write
                 approval_id: ap.id,
                 action: preview.summary,
                 details: preview.details,
+                ...(preview.alwaysAsk ? { why_asked: `${preview.alwaysAsk} (always asked, even when simple changes run without asking)` } : conflicts.length ? { why_asked: "touches the connector itself" } : {}),
                 undo: preview.undo,
                 expires_in_minutes: 10,
                 next: "Give approval_url to the user: they check the action and approve it with the owner password. When they say it is done, call this tool again with approval_id only. Do not open the link yourself.",
@@ -739,6 +740,14 @@ function responderArgs(address: string, a: any): string {
   return `email_autoresponders_set avec address = "${address}", subject = "${a.subject ?? ""}", from_name = "${a.from ?? ""}", interval_hours = ${Number(a.interval ?? 24)}, html = ${!!Number(a.is_html ?? 0)}${isoOf(a.start) ? `, start = "${isoOf(a.start)}"` : ""}${isoOf(a.stop) ? `, stop = "${isoOf(a.stop)}"` : ""} et le texte précédent (renvoyé dans le résultat sous previous.body)`;
 }
 const DATE = z.string().trim().max(40).refine((s) => !Number.isNaN(Date.parse(s)), "a date, e.g. 2026-12-24 or 2026-12-24T18:00:00+01:00");
+const STOP = z.string().trim().max(40).refine((s) => s.toLowerCase() === "never" || !Number.isNaN(Date.parse(s)), "a date, e.g. 2026-12-24T18:00:00+01:00, or never");
+/** Dates of an auto-responder: given ones, else those of the reply it replaces, else now / no end. In seconds. */
+export function responderDates(before: any | null, start?: string, stop?: string, now = Date.now()): { start: number; stop: number } {
+  const keep = (v: any) => (Number(v) > 0 ? Number(v) : 0);
+  const s = start ? Math.floor(Date.parse(start) / 1000) : keep(before?.start) || Math.floor(now / 1000);
+  const e = stop ? (stop.toLowerCase() === "never" ? 0 : Math.floor(Date.parse(stop) / 1000)) : keep(before?.stop);
+  return { start: s, stop: e };
+}
 
 WRITE_TOOLS.push(
   {
@@ -845,21 +854,22 @@ WRITE_TOOLS.push(
       from_name: z.string().trim().max(100).optional().describe("Sender name shown (default: kept, or the address' name)"),
       html: z.boolean().default(false).describe("The text is HTML"),
       interval_hours: z.number().int().min(0).max(8760).default(24).describe("Hours before replying again to the same sender (0 = every message)"),
-      start: DATE.optional().describe("When it starts (default: now)"),
-      stop: DATE.optional().describe("When it stops (default: never)"),
+      start: DATE.optional().describe("When it starts (default: kept from the reply it replaces, else now)"),
+      stop: STOP.optional().describe("When it stops; \"never\" = no end (default: kept from the reply it replaces, else no end)"),
     },
     requires: "email_autoresponders_list",
     async preview(ctx, { address, subject, body, from_name, interval_hours, start, stop }) {
       await ownDomain(ctx, domainOfAddress(address));
-      if (start && stop && Date.parse(stop) <= Date.parse(start)) throw refuse("stop must be after start.");
-      if (!start && stop && Date.parse(stop) <= Date.now()) throw refuse("stop is in the past.");
       const before = await responderOf(ctx, address);
+      const d = responderDates(before, start, stop);
+      if (d.stop && d.stop * 1000 <= Date.now()) throw refuse(stop ? "stop is in the past." : `the end date kept from the current reply (${isoOf(before?.stop)}) is in the past: give stop (a date, or never).`);
+      if (d.stop && d.stop <= d.start) throw refuse(stop ? "stop must be after start." : `the end date kept from the current reply (${isoOf(before?.stop)}) is not after start: give stop (a date, or never).`);
       return {
         summary: `${before ? "Modifier" : "Créer"} la réponse automatique de ${address} : « ${subject} »`,
         details: [
           `Avant : ${before ? `« ${before.subject ?? ""} », ${short(String(before.body ?? ""))}` : "aucune réponse automatique"}`,
           `Après : « ${subject} », ${short(body)}`,
-          `Expéditeur : ${from_name ?? before?.from ?? localOf(address)} · intervalle : ${interval_hours} h · du ${start ?? "maintenant"} au ${stop ?? "pas de fin"}`,
+          `Expéditeur : ${from_name ?? before?.from ?? localOf(address)} · intervalle : ${interval_hours} h · du ${d.start * 1000 <= Date.now() + 60_000 ? "maintenant" : isoOf(d.start)} au ${d.stop ? isoOf(d.stop) : "pas de fin"}${before && (!start || !stop) ? " (dates non données : gardées de la réponse actuelle)" : ""}`,
         ],
         undo: before ? responderArgs(address, before) : `email_autoresponders_delete avec address = "${address}"`,
         target: { text: `${address} réponse automatique` },
@@ -868,10 +878,10 @@ WRITE_TOOLS.push(
     },
     async run(ctx, { address, subject, body, from_name, html, interval_hours, start, stop }) {
       const before = await responderOf(ctx, address);
-      const sec = (s?: string) => Math.floor((s ? Date.parse(s) : Date.now()) / 1000);
+      const d = responderDates(before, start, stop);
       await ctx.client.uapi("Email", "add_auto_responder", {
         email: localOf(address), domain: domainOfAddress(address), from: from_name ?? before?.from ?? localOf(address), subject, body,
-        is_html: html ? 1 : 0, interval: interval_hours, start: sec(start), stop: stop ? sec(stop) : 0, charset: "UTF-8",
+        is_html: html ? 1 : 0, interval: interval_hours, start: d.start, stop: d.stop, charset: "UTF-8",
       });
       const now = await responderOf(ctx, address);
       return { address, subject: now?.subject, start: isoOf(now?.start) || null, stop: isoOf(now?.stop) || null, ...(before ? { previous: { subject: before.subject, from: before.from, body: before.body, html: !!Number(before.is_html ?? 0), interval_hours: before.interval, start: isoOf(before.start) || null, stop: isoOf(before.stop) || null } } : {}) };

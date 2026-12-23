@@ -12,6 +12,22 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Added
 - The GitHub wiki is a copy of `README.md` and `docs/`, updated at each change on `main` (`.github/workflows/wiki.yml`). Edit `docs/`, not the wiki.
 
+## 0.35.1 — 2026-12-23
+
+Fixes found during the real-server check of level 1, groups 2 and 3 (part 1).
+
+### Fixed
+- `email_autoresponders_set`: replacing an existing reply without giving `start` or `stop` restarted it now and removed its end date. A holiday reply planned for next week would have started at once and never stopped. Dates not given are now kept from the reply being replaced (a new reply still starts now with no end); `stop = "never"` removes the end date on purpose. If the end date kept is in the past or not after the start, the change is refused with a message asking for `stop` (a date, or never). The confirmation says when dates were kept. New exported helper `responderDates`.
+- The answer given to the AI when an approval is needed (remote mode, `approval_required`) did not say why the action is asked; it now has `why_asked` (the reason it is always asked, or "touches the connector itself"), as the approval page already showed.
+
+### Checked on the real server (0.35.0, French cPanel of o2switch)
+- Apache: `apache_handlers_create` refused `.pl` (inside the grouped system entry, fix of 0.34.1); `.testmcp` → `text-plain` created without asking, changed to `default-handler`, duplicate refused, deleted; `apache_mime_create` refused `application/json` (system); `text/x-testmcp` created, moved to `.testmcp2`, deleted. Lists back to 0 user entries.
+- Email: forwarder `testmcp@<main domain>` → a mailbox of the account created without asking, duplicate refused, foreign domain refused, deleted; forwarder to an outside address stopped at the approval (`approval_required`, not approved); auto-responder created (dates right), replaced (`previous` returned with the full text; `get_auto_responder` accepts the full address), deleted; spam box turned off then back on without asking; automatic deletion stopped at the approval (not approved). `email_default_set` not tried on the real account (it acts on real mail).
+- History: every action with its reason, target, connection and how it was approved. On this server `SpamAssassin::get_user_preferences` gives no `required_score`, so the previous spam threshold is shown as unknown and cannot be offered as undo.
+
+### Tests
+- `test/email-writes.test.mjs`: new test (planned dates kept on replace, new reply now/no end, `never`, given start used, end kept in the past refused, `stop` must be a date or never); the replace check also verifies the start is kept. 143 tests.
+
 ## 0.35.0 — 2026-12-23
 
 Updates of the connector: daily check, check on each reload of the update page, and an optional automatic install.

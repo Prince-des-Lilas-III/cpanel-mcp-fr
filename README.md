@@ -883,7 +883,7 @@ The pages use a sober look (dark navy side bar, cream background, orange buttons
 
 ### Management panel
 
-In remote mode, the connector has a panel at `https://mcp.example.com/admin`. **Nothing is visible without the owner password**: without a session, every page only shows the password request (same attempt limits as the consent page). The session lasts 30 minutes (cookie `HttpOnly`, `Secure`, `SameSite=Strict`), every form carries an anti-forgery token, and the page has no script.
+In remote mode, the connector has a panel at `https://mcp.example.com/admin`. **Nothing is visible without the owner password**: without a session, every page only shows the password request (same attempt limits as the consent page). The session ends after 30 minutes without use (cookie `HttpOnly`, `Secure`, `SameSite=Lax`: the panel also opens from a link; forms keep their token), every form carries an anti-forgery token, and the page has no script.
 
 - **Settings**: allowed assistants, IP addresses, token durations, tool profiles, pagination, terminal (on/off, time limit, output size), connector protection. Values are checked, the file is saved with mode 600, then the connector restarts. The cPanel token and the owner password are neither shown nor changeable here (`remote-setup` command).
 - **Connections**: connected assistants and fixed keys, with their last use; revoke one or all; terminal permissions.

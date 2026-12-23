@@ -1,7 +1,7 @@
 // Management panel (remote mode): https://<server>/admin
 //
 // For the owner, not for the AI: protected by the owner password (same attempt limits as the consent page),
-// session in a signed cookie (HttpOnly, Secure, SameSite=Strict, 30 min), a CSRF token in every form, no script.
+// session in a signed cookie (HttpOnly, Secure, SameSite=Lax, ended after 30 min without use), a CSRF token in every form, no script.
 // It changes the settings file (mode 600) and restarts the connector, lists and revokes connections, and updates
 // the connector from its git repository: it first shows the new commits and the CHANGELOG lines, then installs
 // exactly the version shown (fast-forward only), builds, and goes back to the previous version if the build fails.
@@ -489,7 +489,7 @@ export function mountAdmin(app: Express, o: AdminOptions) {
     });
   const updater = new Updater(o.appRoot, o.stateDir, restart);
   const form = express.urlencoded({ extended: false, limit: "16kb" });
-  const cookieFlags = `Path=/admin; HttpOnly; SameSite=Strict${o.secure ? "; Secure" : ""}`;
+  const cookieFlags = `Path=/admin; HttpOnly; SameSite=Lax${o.secure ? "; Secure" : ""}`;
 
   const NAV: [string, string][] = [["/admin", "Tableau de bord"], ["/admin/settings", "Réglages"], ["/admin/connections", "Connexions"], ["/admin/update", "Mise à jour"]];
   const layout = (title: string, body: string, csrf?: string, extraHead = "", current = "") =>

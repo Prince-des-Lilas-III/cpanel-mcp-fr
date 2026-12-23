@@ -61,7 +61,7 @@ test("login: wrong password refused; right one gives a protected session cookie"
   assert.equal((await a.req("/admin/login", { method: "POST", body: { username: "other", password: PW } })).status, 401, "right password, wrong user name");
   const r = await a.login();
   assert.equal(r.status, 303);
-  assert.match(r.setCookie, /HttpOnly/); assert.match(r.setCookie, /SameSite=Strict/); assert.match(r.setCookie, /Path=\/admin/); assert.match(r.setCookie, /Max-Age=1800/);
+  assert.match(r.setCookie, /HttpOnly/); assert.match(r.setCookie, /SameSite=Lax/); assert.match(r.setCookie, /Path=\/admin/); assert.match(r.setCookie, /Max-Age=1800/);
   const home = await a.req("/admin");
   assert.match(home.text, /9\.9\.9/);
   assert.ok(!home.text.includes("SECRETTOKEN"), "the cPanel token is never shown");

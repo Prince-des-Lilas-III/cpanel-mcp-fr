@@ -881,7 +881,7 @@ Chaque assistant connecté (et chaque clé fixe) peut avoir **ses propres régla
 
 ### Panneau de gestion
 
-En mode distant, le connecteur a un panneau à l'adresse `https://mcp.example.com/admin`. **Rien n'y est visible sans le mot de passe du propriétaire** : sans session, chaque page n'affiche que la demande de mot de passe (mêmes limites d'essais que la page d'autorisation). La session dure 30 minutes (cookie `HttpOnly`, `Secure`, `SameSite=Strict`), chaque formulaire porte un jeton anti-falsification, et la page ne contient aucun script.
+En mode distant, le connecteur a un panneau à l'adresse `https://mcp.example.com/admin`. **Rien n'y est visible sans le mot de passe du propriétaire** : sans session, chaque page n'affiche que la demande de mot de passe (mêmes limites d'essais que la page d'autorisation). La session se termine après 30 minutes sans utilisation (cookie `HttpOnly`, `Secure`, `SameSite=Lax` : le panneau s'ouvre aussi depuis un lien ; les formulaires gardent leur jeton), chaque formulaire porte un jeton anti-falsification, et la page ne contient aucun script.
 
 - **Réglages** : assistants autorisés, adresses IP, durées des jetons, profils d'outils, pagination, terminal (activation, délai, taille de sortie), protection du connecteur. Les valeurs sont vérifiées, le fichier est enregistré avec les droits 600, puis le connecteur redémarre. Le jeton cPanel et le mot de passe du propriétaire ne sont ni affichés ni modifiables ici (commande `remote-setup`).
 - **Connexions** : assistants connectés et clés fixes, avec leur dernière utilisation ; retrait un par un ou de tous ; autorisations du terminal.

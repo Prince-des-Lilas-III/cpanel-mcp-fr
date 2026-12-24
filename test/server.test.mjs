@@ -172,6 +172,14 @@ test("a module missing entirely is detected as unavailable", async () => {
   assert.ok(!names.includes("git_repositories_list"));
 });
 
+test("a feature turned off on a French cPanel is detected as unavailable", async () => {
+  const routes = { ...ROUTES, "Mime/list_hotlinks": () => ({ result: { status: 0, errors: ["Vous ne disposez pas de la fonctionnalité « hotlink »."], data: null } }) };
+  const { client, call } = await connect(fakeFetch(routes));
+  const names = (await client.listTools()).tools.map((t) => t.name);
+  assert.ok(!names.includes("security_hotlink_get"));
+  assert.equal((await call("capabilities_get")).json.tools.find((t) => t.name === "security_hotlink_get").status, "unavailable");
+});
+
 test("rejected token → only the capabilities tool, with the problem explained", async () => {
   const { client, call } = await connect(fakeFetch(ROUTES, { status: 401 }));
   const names = (await client.listTools()).tools.map((t) => t.name);

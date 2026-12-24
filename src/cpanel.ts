@@ -20,7 +20,8 @@ export interface UapiResult<T = any> {
 }
 
 // Error texts that mean "this feature or function is not available on this account".
-const UNAVAILABLE = /feature|not (have|enabled|installed|available)|disabled|permission|access denied|unknown (module|function)|failed to load module|does not exist|not supported|role/i;
+// English and French cPanel messages (a French cPanel says « Vous ne disposez pas de la fonctionnalité « hotlink ». »).
+const UNAVAILABLE = /feature|not (have|enabled|installed|available)|disabled|permission|access denied|unknown (module|function)|failed to load module|does not exist|not supported|role|fonctionnalit[ée]|ne disposez pas|n[’']avez pas (le droit|acc[eè]s|la fonction)|d[ée]sactiv[ée]|acc[eè]s refus[ée]|module inconnu|fonction inconnue|impossible de charger le module|n[’']existe pas|non (pris en charge|disponible|install[ée])/i;
 
 export class CpanelClient {
   constructor(private cfg: Config, private fetchImpl: typeof fetch = fetch) {}

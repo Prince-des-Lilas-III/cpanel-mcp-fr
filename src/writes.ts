@@ -14,7 +14,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { CpanelError } from "./cpanel.js";
 import { connectorConflicts, type ConnectorTarget } from "./connector.js";
-import { apacheHandlers, apacheMimeTypes, asList, collectDomains, formatRedirect, resolvePath, type Context } from "./tools.js";
+import { apacheHandlers, apacheMimeTypes, asList, collectDomains, formatRedirect, ipDenyList, resolvePath, type Context } from "./tools.js";
+import { BlockList, isIP } from "node:net";
 import { listOutbox } from "./outbox.js";
 import { scrub } from "./secrets.js";
 import { branchOff } from "./rights.js";
@@ -1439,4 +1440,281 @@ async function aliasMain(ctx: Context, domain: string): Promise<string> {
   const parent = all.find((x) => domain.endsWith("." + x));
   if (parent) throw refuse(`${domain} is under ${parent}, already on this account: use domains_subdomains_create.`);
   return String(all[0]);
+}
+
+// ---------------------------------------------------------------- level 1, group 5: security, logs, FTP, SSH
+
+/** An IP Blocker entry: one address, a CIDR block or a range "a-b" (IPv4 or IPv6). */
+export interface IpEntry { text: string; list: BlockList; size: number; family: 4 | 6 }
+const v4n = (ip: string) => ip.split(".").reduce((n, x) => n * 256 + Number(x), 0);
+export function parseIpEntry(raw: string): IpEntry {
+  const text = raw.trim();
+  const list = new BlockList();
+  let m: RegExpMatchArray | null;
+  if (isIP(text)) {
+    const f = isIP(text) as 4 | 6;
+    list.addAddress(text, f === 4 ? "ipv4" : "ipv6");
+    return { text, list, size: 1, family: f };
+  }
+  if ((m = text.match(/^([^/\s]+)\/(\d{1,3})$/)) && isIP(m[1])) {
+    const f = isIP(m[1]) as 4 | 6, bits = Number(m[2]);
+    if (bits > (f === 4 ? 32 : 128)) throw refuse(`${text}: the prefix is larger than ${f === 4 ? 32 : 128}.`);
+    list.addSubnet(m[1], bits, f === 4 ? "ipv4" : "ipv6");
+    return { text, list, size: 2 ** ((f === 4 ? 32 : 128) - bits), family: f };
+  }
+  if ((m = text.match(/^([^-\s]+)-([^-\s]+)$/)) && isIP(m[1]) && isIP(m[1]) === isIP(m[2])) {
+    const f = isIP(m[1]) as 4 | 6;
+    try { list.addRange(m[1], m[2], f === 4 ? "ipv4" : "ipv6"); } catch { throw refuse(`${text}: the first address must come before the last one.`); }
+    return { text, list, size: f === 4 ? v4n(m[2]) - v4n(m[1]) + 1 : 2 ** 64, family: f };
+  }
+  throw refuse(`${raw}: give one address (203.0.113.7), a block (203.0.113.0/24) or a range (203.0.113.10-203.0.113.20).`);
+}
+const covers = (e: IpEntry, ip: string) => { const f = isIP(ip); return f === e.family && e.list.check(ip, f === 4 ? "ipv4" : "ipv6"); };
+async function lastLoginIp(ctx: Context): Promise<string | undefined> {
+  try { const d = (await ctx.client.uapi("LastLogin", "get_last_or_current_logged_in_ip")).data; const ip = String(typeof d === "object" && d ? (d.ip ?? "") : d ?? "").trim(); return isIP(ip) ? ip : undefined; } catch { return undefined; }
+}
+const IP_ARG = z.string().trim().min(2).max(100).describe("One address (203.0.113.7), a block (203.0.113.0/24) or a range (203.0.113.10-203.0.113.20); IPv6 too");
+
+async function hotlinkNow(ctx: Context): Promise<{ enabled: boolean; sites: string[]; extensions: string; redirect: string; allowDirect: boolean }> {
+  const d = (await ctx.client.uapi("Mime", "list_hotlinks")).data ?? {};
+  const sites = (Array.isArray(d.urls) ? d.urls : String(d.urls ?? "").split(/[\n,]+/)).map((x: any) => String(x).trim()).filter(Boolean);
+  const alt = asList(d.allowed_referrers).map((x: any) => String(x).trim()).filter(Boolean);
+  return { enabled: String(d.state ?? "").toLowerCase() === "enabled" || d.state === 1 || d.state === true, sites: sites.length ? sites : alt, extensions: String(d.extensions ?? ""), redirect: String(d.redirect_url ?? ""), allowDirect: !!Number(d.allow_null ?? 0) };
+}
+const EXTENSIONS = z.string().trim().max(300).regex(/^[A-Za-z0-9]{1,10}(\s*,\s*[A-Za-z0-9]{1,10})*$/, "extensions separated by commas, e.g. jpg,jpeg,png,gif");
+const URLX = z.string().trim().max(500).regex(/^https?:\/\/[^\s"'<>\\]+$/, "a full address, http(s)://...");
+
+async function privacyOf(ctx: Context, abs: string): Promise<{ protected: boolean; name: string }> {
+  const p = (await ctx.client.uapi("DirectoryPrivacy", "is_directory_protected", { dir: abs })).data;
+  return { protected: !!Number(typeof p === "object" && p ? p.protected : p), name: String((typeof p === "object" && p ? p.auth_name : "") ?? "") };
+}
+async function logsNow(ctx: Context): Promise<{ archive: boolean; prune: boolean; retention: number }> {
+  const d = (await ctx.client.uapi("LogManager", "get_settings")).data ?? {};
+  return { archive: !!Number(d.archive_logs), prune: !!Number(d.prune_archive), retention: Number(d.retention_days ?? 0) || 0 };
+}
+
+WRITE_TOOLS.push(
+  {
+    name: "security_ipblocker_add",
+    simple: true,
+    title: "Block an IP address",
+    description: "Denies an address, a block or a range access to the websites (IP Blocker, written in public_html/.htaccess). Refused: the address of the last cPanel login, loopback, blocks larger than a /16 (IPv4) or /32 (IPv6). Blocks larger than 256 addresses are always asked",
+    input: { ip: IP_ARG },
+    requires: "security_ipblocker_list",
+    async preview(ctx, { ip }) {
+      const e = parseIpEntry(ip);
+      if ((e.family === 4 && e.size > 65536) || (e.family === 6 && e.size > 2 ** 96)) throw refuse(`${e.text} covers too many addresses (more than a /${e.family === 4 ? 16 : 32}): block smaller ranges.`);
+      for (const lo of ["127.0.0.1", "::1"]) if (covers(e, lo)) throw refuse(`${e.text} includes the loopback address ${lo} (the server itself).`);
+      const mine = await lastLoginIp(ctx);
+      if (mine && covers(e, mine)) throw refuse(`${e.text} includes ${mine}, the address of the last cPanel login (probably the owner's): not blocked.`);
+      const now = await ipDenyList(ctx);
+      if (now.some((x) => x.ip === e.text)) throw refuse(`${e.text} is already blocked.`);
+      const inside = now.find((x) => { try { const p = parseIpEntry(x.ip); return isIP(e.text) ? covers(p, e.text) : false; } catch { return false; } });
+      if (inside) throw refuse(`${e.text} is already blocked by ${inside.ip}.`);
+      return {
+        summary: `Bloquer ${e.text} sur les sites du compte`,
+        details: [`Adresses concernées : ${e.size === 1 ? "1" : e.size.toLocaleString("fr-FR")}`, `Déjà bloquées : ${now.length ? now.map((x) => x.ip).join(", ") : "aucune"}`, "cPanel l'écrit dans public_html/.htaccess"],
+        undo: `security_ipblocker_remove avec ip = "${e.text}"`,
+        target: { text: `blocage IP ${e.text}` },
+        ...(e.size > 256 ? { alwaysAsk: `bloque ${e.size.toLocaleString("fr-FR")} adresses d'un coup : des visiteurs légitimes peuvent être concernés` } : {}),
+      };
+    },
+    async run(ctx, { ip }) {
+      const e = parseIpEntry(ip);
+      const r = (await ctx.client.uapi("BlockIP", "add_ip", { ip: e.text })).data;
+      return { blocked: e.text, as_written_by_cpanel: asList(r), now: (await ipDenyList(ctx)).map((x) => x.ip) };
+    },
+  },
+  {
+    name: "security_ipblocker_remove",
+    simple: true,
+    title: "Unblock an IP address",
+    description: "Removes one entry of the IP Blocker, written exactly as security_ipblocker_list shows it; the undo is given",
+    input: { ip: IP_ARG.describe("Entry as security_ipblocker_list shows it") },
+    requires: "security_ipblocker_list",
+    async preview(ctx, { ip }) {
+      const now = await ipDenyList(ctx);
+      const hit = now.find((x) => x.ip === ip.trim() || (x.start && x.end && `${x.start}-${x.end}` === ip.trim()));
+      if (!hit) throw refuse(`${ip} is not blocked${now.length ? ` (blocked: ${now.map((x) => x.ip).join(", ")})` : ""}: give the entry exactly as security_ipblocker_list shows it.`);
+      return {
+        summary: `Débloquer ${hit.ip}`,
+        details: [`Avant : ${now.map((x) => x.ip).join(", ")}`, `Après : ${now.filter((x) => x !== hit).map((x) => x.ip).join(", ") || "aucun blocage"}`],
+        undo: `security_ipblocker_add avec ip = "${hit.ip}"`,
+        target: { text: `blocage IP ${hit.ip}` },
+      };
+    },
+    async run(ctx, { ip }) {
+      const now = await ipDenyList(ctx);
+      const hit = now.find((x) => x.ip === ip.trim() || (x.start && x.end && `${x.start}-${x.end}` === ip.trim()));
+      await ctx.client.uapi("BlockIP", "remove_ip", { ip: hit?.ip ?? ip.trim() });
+      return { unblocked: hit?.ip ?? ip.trim(), now: (await ipDenyList(ctx)).map((x) => x.ip) };
+    },
+  },
+  {
+    name: "security_hotlink_set",
+    simple: true,
+    title: "Turn hotlink protection on or off",
+    description: "Stops other websites from embedding the account's files (images…): on with the allowed sites, protected extensions and where hotlinkers are sent, or off. The account's own domains are always kept in the allowed sites",
+    input: {
+      enabled: z.boolean().describe("Protection on or off"),
+      allowed_sites: z.array(URLX).max(50).optional().describe("Sites allowed to embed the files, e.g. https://partner.example (default: kept, the account's domains are always added)"),
+      extensions: EXTENSIONS.optional().describe("Protected extensions (default: kept, else jpg,jpeg,gif,png,bmp,webp)"),
+      redirect_url: URLX.optional().describe("Where a hotlinked file request is sent (default: kept, else none)"),
+      allow_direct: z.boolean().optional().describe("Allow requests without referrer, e.g. typing the address (default: kept, else true)"),
+    },
+    requires: "security_hotlink_get",
+    async preview(ctx, a) {
+      const before = await hotlinkNow(ctx);
+      const after = hotlinkTarget(before, a, await accountDomains(ctx));
+      if (!a.enabled && !before.enabled) throw refuse("Hotlink protection is already off.");
+      if (a.enabled && before.enabled && JSON.stringify(after) === JSON.stringify({ sites: before.sites, extensions: before.extensions, redirect: before.redirect, allowDirect: before.allowDirect })) throw refuse("Nothing to change.");
+      const desc = (x: { sites: string[]; extensions: string; redirect: string; allowDirect: boolean }) => `extensions ${x.extensions || "?"} ; sites autorisés : ${x.sites.length} ; renvoi : ${x.redirect || "aucun"} ; accès direct ${x.allowDirect ? "autorisé" : "refusé"}`;
+      return {
+        summary: a.enabled ? `Protection contre le hotlink : activée (${after.extensions})` : "Protection contre le hotlink : désactivée",
+        details: [`Avant : ${before.enabled ? `activée, ${desc(before)}` : "désactivée"}`, `Après : ${a.enabled ? `activée, ${desc(after)}` : "désactivée"}`],
+        undo: before.enabled ? `security_hotlink_set avec enabled = true, allowed_sites = ${JSON.stringify(before.sites)}, extensions = "${before.extensions}"${before.redirect ? `, redirect_url = "${before.redirect}"` : ""}, allow_direct = ${before.allowDirect}` : "security_hotlink_set avec enabled = false",
+        target: { text: "protection hotlink" },
+      };
+    },
+    async run(ctx, a) {
+      const before = await hotlinkNow(ctx);
+      if (!a.enabled) await ctx.client.uapi("Mime", "disable_hotlinks");
+      else {
+        const t = hotlinkTarget(before, a, await accountDomains(ctx));
+        await ctx.client.uapi("Mime", "add_hotlink", { urls: t.sites.join("\n"), extensions: t.extensions, redirect_url: t.redirect, allow_null: t.allowDirect ? 1 : 0 });
+        if (!(await hotlinkNow(ctx)).enabled) await ctx.client.uapi("Mime", "enable_hotlinks");
+      }
+      return { now: await hotlinkNow(ctx) };
+    },
+  },
+  {
+    name: "security_privacy_set",
+    simple: true,
+    title: "Password-protect a directory, or remove the protection",
+    description: "Directory Privacy of a directory of the workspace: on with the name shown in the login box, or off. Users and passwords are not managed here (level 2). Removing a protection is always asked",
+    input: {
+      dir: z.string().min(1).max(1000).describe("Directory, relative to your workspace"),
+      enabled: z.boolean().describe("Protected or not"),
+      name: z.string().trim().min(1).max(100).regex(/^[^"<>\\\r\n]+$/, "one line, without quotes or < >").optional().describe("Name shown in the login box (default: kept, else \"Accès restreint\")"),
+    },
+    requires: "security_privacy_get",
+    async preview(ctx, { dir, enabled, name }) {
+      const abs = resolvePath(ctx, dir);
+      if (!(await folderExists(ctx, abs))) throw refuse(`${abs} is not a directory.`);
+      const before = await privacyOf(ctx, abs);
+      const newName = name ?? (before.name || "Accès restreint");
+      if (before.protected === enabled && (!enabled || newName === before.name)) throw refuse(`${abs} is already ${enabled ? `protected (« ${before.name} »)` : "not protected"}.`);
+      let users = 0;
+      if (enabled) { try { users = asList((await ctx.client.uapi("DirectoryPrivacy", "list_users", { dir: abs })).data).length; } catch { /* unknown */ } }
+      return {
+        summary: enabled ? `Protéger ${abs} par mot de passe (« ${newName} »)` : `Retirer la protection par mot de passe de ${abs}`,
+        details: [`Avant : ${before.protected ? `protégé (« ${before.name} »)` : "non protégé"}`, `Après : ${enabled ? `protégé (« ${newName} »)` : "non protégé"}`,
+          ...(enabled && !users ? ["Aucun utilisateur autorisé : personne ne pourra entrer tant qu'un utilisateur n'est pas ajouté dans cPanel"] : [])],
+        undo: before.protected ? `security_privacy_set avec dir = "${abs}", enabled = true et name = "${before.name}"` : `security_privacy_set avec dir = "${abs}" et enabled = false`,
+        target: { paths: [abs] },
+        ...(!enabled ? { alwaysAsk: `le dossier ${abs} devient lisible par tout le monde` } : {}),
+      };
+    },
+    async run(ctx, { dir, enabled, name }) {
+      const abs = resolvePath(ctx, dir);
+      const before = await privacyOf(ctx, abs);
+      await ctx.client.uapi("DirectoryPrivacy", "configure_directory_protection", { dir: abs, enabled: enabled ? 1 : 0, authname: enabled ? name ?? (before.name || "Accès restreint") : before.name || "protected" });
+      return { dir: abs, now: await privacyOf(ctx, abs) };
+    },
+  },
+  {
+    name: "logs_settings_set",
+    simple: true,
+    title: "Change the log archiving settings",
+    description: "Monthly archive of the access logs in the account, deletion of the previous month's archive, and how long logs are kept. Deleting archives and keeping logs for less time are always asked",
+    input: {
+      archive_logs: z.boolean().optional().describe("Archive the access logs in the account each month"),
+      prune_archive: z.boolean().optional().describe("Delete the previous month's archive at each month's end"),
+      retention_days: z.number().int().min(-1).max(3650).optional().describe("Days logs are kept (0 = forever, -1 = host default)"),
+    },
+    requires: "logs_settings_get",
+    async preview(ctx, a) {
+      const b = await logsNow(ctx);
+      const ch: string[] = [];
+      if (a.archive_logs !== undefined && a.archive_logs !== b.archive) ch.push(`archivage ${a.archive_logs ? "activé" : "désactivé"} (avant : ${b.archive ? "activé" : "désactivé"})`);
+      if (a.prune_archive !== undefined && a.prune_archive !== b.prune) ch.push(`suppression de l'archive du mois précédent ${a.prune_archive ? "activée" : "désactivée"} (avant : ${b.prune ? "activée" : "désactivée"})`);
+      if (a.retention_days !== undefined && a.retention_days !== b.retention) ch.push(`conservation : ${a.retention_days === 0 ? "sans limite" : a.retention_days === -1 ? "réglage de l'hébergeur" : `${a.retention_days} jours`} (avant : ${b.retention === 0 ? "sans limite" : `${b.retention} jours`})`);
+      if (!ch.length) throw refuse("Nothing to change: give at least one setting that differs from the current one.");
+      const shorter = a.retention_days !== undefined && a.retention_days > 0 && (b.retention === 0 || a.retention_days < b.retention);
+      const undo = [a.archive_logs !== undefined ? `archive_logs = ${b.archive}` : "", a.prune_archive !== undefined ? `prune_archive = ${b.prune}` : "", a.retention_days !== undefined ? `retention_days = ${b.retention}` : ""].filter(Boolean);
+      return {
+        summary: `Journaux : ${ch.map((x) => x.replace(/ \(avant.*\)$/, "")).join(" ; ")}`,
+        details: ch,
+        undo: `logs_settings_set avec ${undo.join(", ")}`,
+        target: { text: "réglages des journaux" },
+        ...(a.prune_archive === true && !b.prune ? { alwaysAsk: "les archives des journaux du mois précédent seront supprimées chaque mois" }
+          : shorter ? { alwaysAsk: "les journaux plus anciens que la nouvelle durée seront supprimés" } : {}),
+      };
+    },
+    async run(ctx, a) {
+      const p: Record<string, number> = {};
+      if (a.archive_logs !== undefined) p.archive_logs = a.archive_logs ? 1 : 0;
+      if (a.prune_archive !== undefined) p.prune_archive = a.prune_archive ? 1 : 0;
+      if (a.retention_days !== undefined) p.retention_days = a.retention_days;
+      await ctx.client.uapi("LogManager", "set_settings", p);
+      return { now: await logsNow(ctx) };
+    },
+  },
+  {
+    name: "ftp_sessions_kill",
+    simple: true,
+    title: "Close FTP sessions",
+    description: "Closes the open FTP sessions of one FTP account, or all of them (login = all). Nothing is deleted; the client can connect again",
+    input: { login: z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9._@+-]+$/, "an FTP login, or all").describe("FTP login as ftp_sessions_list shows it, or all") },
+    requires: "ftp_sessions_list",
+    async preview(ctx, { login }) {
+      const s = asList((await ctx.client.uapi("Ftp", "list_sessions")).data);
+      const mine = login === "all" ? s : s.filter((x: any) => String(x.user ?? x.login) === login);
+      if (!mine.length) throw refuse(login === "all" ? "No FTP session is open." : `No open FTP session for ${login}${s.length ? ` (open: ${[...new Set(s.map((x: any) => x.user ?? x.login))].join(", ")})` : ""}.`);
+      return {
+        summary: login === "all" ? `Fermer les ${mine.length} sessions FTP ouvertes` : `Fermer les sessions FTP de ${login} (${mine.length})`,
+        details: mine.map((x: any) => `${x.user ?? x.login} depuis ${x.host ?? "?"} : ${x.status ?? ""}`),
+        undo: "rien à annuler : le client FTP peut se reconnecter (un transfert en cours est interrompu)",
+        target: { text: `sessions FTP ${login}` },
+      };
+    },
+    async run(ctx, { login }) {
+      await ctx.client.uapi("Ftp", "kill_session", { login });
+      return { login, still_open: asList((await ctx.client.uapi("Ftp", "list_sessions")).data).length };
+    },
+  },
+  {
+    name: "ssh_keys_deauthorize",
+    simple: false,
+    title: "Deauthorize an SSH key",
+    description: "Stops a public SSH key from opening sessions on the account (the key file is kept). Always approved by the user; authorising a key again is done in cPanel",
+    input: { name: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9._@-]+$/, "a key name as ssh_keys_list shows it").describe("Key name as ssh_keys_list shows it") },
+    requires: "ssh_keys_list",
+    async preview(ctx, { name }) {
+      const keys = asList(await ctx.client.api2("SSH", "listkeys", { pub: 1 })).filter((k: any) => !/private/i.test(String(k.type ?? "")));
+      const k = keys.find((x: any) => String(x.name) === name);
+      if (!k) throw refuse(`No public SSH key named ${name}${keys.length ? ` (keys: ${keys.map((x: any) => x.name).join(", ")})` : ""}.`);
+      const authorized = /^authorized$/i.test(String(k.authstatus ?? k.authorized ?? "")) || k.authorized === 1;
+      if (!authorized) throw refuse(`${name} is not authorised: nothing to do.`);
+      return {
+        summary: `Retirer l'autorisation de la clé SSH ${name}`,
+        details: ["La clé ne pourra plus ouvrir de session SSH sur le compte ; son fichier est gardé", "Les sessions déjà ouvertes ne sont pas coupées"],
+        undo: `réautoriser la clé dans cPanel : Accès SSH › Gérer les clés SSH › ${name} › Autoriser`,
+        target: { text: `clé SSH ${name}` },
+        alwaysAsk: "touche à l'accès SSH du compte",
+      };
+    },
+    async run(ctx, { name }) {
+      await ctx.client.api2("SSH", "authkey", { key: name, action: "deauthorize" });
+      const k = asList(await ctx.client.api2("SSH", "listkeys", { pub: 1 })).find((x: any) => String(x.name) === name);
+      return { key: name, authorized: k ? /^authorized$/i.test(String(k.authstatus ?? "")) || k.authorized === 1 : null };
+    },
+  },
+);
+
+function hotlinkTarget(before: { enabled?: boolean; sites: string[]; extensions: string; redirect: string; allowDirect: boolean }, a: any, domains: string[]) {
+  const own = domains.flatMap((d) => [`http://${d}`, `http://www.${d}`, `https://${d}`, `https://www.${d}`]);
+  const given = (a.allowed_sites ?? before.sites) as string[];
+  const sites = [...new Set([...own, ...given.map((s) => s.replace(/\/+$/, ""))])];
+  return { sites, extensions: (a.extensions ?? (before.extensions || "jpg,jpeg,gif,png,bmp,webp")).replace(/\s+/g, ""), redirect: a.redirect_url ?? before.redirect, allowDirect: a.allow_direct ?? (before.sites.length || before.enabled ? before.allowDirect : true) };
 }

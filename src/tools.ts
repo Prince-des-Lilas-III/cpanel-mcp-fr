@@ -1221,6 +1221,17 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: "security_ipblocker_list",
+    title: "Blocked IP addresses",
+    description: "Addresses and ranges the IP Blocker denies access to the websites (read from the account's public_html/.htaccess): entry, first and last address.",
+    input: {},
+    probe: (ctx) => ipDenyList(ctx),
+    async run(ctx) {
+      const list = await ipDenyList(ctx);
+      return { total: list.length, blocked: list };
+    },
+  },
+  {
     name: "security_hotlink_get",
     title: "Hotlink protection",
     description: "Whether other websites are prevented from embedding your files (images…), which sites are allowed, protected extensions and redirect.",
@@ -2954,3 +2965,15 @@ function saveSuites(ctx: Context, s: Record<string, any[]>) {
   writeFileSync(f, JSON.stringify(kept, null, 1), { mode: 0o600 });
 }
 const normUrl = (u?: string) => (u ?? "").replace(/\/+$/, "").replace(/^http:\/\//, "https://").toLowerCase();
+
+/** IP Blocker entries: UAPI DenyIp::listdenyips (recent cPanel), else API 2 DenyIp::listdenyips. */
+export async function ipDenyList(ctx: Context): Promise<{ ip: string; start: string | null; end: string | null }[]> {
+  let rows: any[];
+  try {
+    rows = asList((await ctx.client.uapi("DenyIp", "listdenyips")).data);
+  } catch (e) {
+    if (!(e instanceof CpanelError) || e.kind !== "unavailable") throw e;
+    rows = asList(await ctx.client.api2("DenyIp", "listdenyips"));
+  }
+  return rows.map((r: any) => ({ ip: String(r.ip ?? r.range ?? ""), start: r.start ?? null, end: r.end ?? null })).filter((r) => r.ip);
+}

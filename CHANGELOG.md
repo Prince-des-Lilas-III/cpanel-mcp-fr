@@ -15,6 +15,30 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Checked on the real server (0.37.0)
 - `domains_redirects_set` / `domains_redirects_delete` on the main domain, on an unused path: temporary redirect to the home page created without asking (the address answered 302 to the home page), replaced by another destination of the account with `www = without` (`previous` and undo returned), loop refused, destination outside the account stopped at the approval (`why_asked` given, not approved), deleted (the address answers 404 again). The two redirects already on the account were not touched. Subdomains and aliases were not created: no tool can remove them yet (level 2).
 
+## 0.38.0 — 2026-12-24
+
+Level 1, group 5 of the planning document: security, logs, FTP and SSH. Also a detection fix found on the real server.
+
+### Added
+- `security_ipblocker_list` (read): addresses and ranges the IP Blocker denies (UAPI `DenyIp::listdenyips` on recent cPanel, API 2 `DenyIp::listdenyips` otherwise): entry as written in `public_html/.htaccess`, first and last address. Needed to see and check the two tools below.
+- `security_ipblocker_add` (ip\*): blocks one address, a CIDR block or a range `a-b`, IPv4 or IPv6 (`BlockIP::add_ip`). Refused: the address of the last cPanel login (`LastLogin::get_last_or_current_logged_in_ip`, probably the owner's), the loopback addresses, blocks larger than a /16 (IPv4) or a /32 (IPv6), an entry already blocked or an address inside a block already there, any other form (hostname, `203.0.113.`, `all`, wrong prefix or reversed range). *Always asked*: more than 256 addresses at once. Undo: `security_ipblocker_remove`.
+- `security_ipblocker_remove` (ip\*): unblocks one entry, written as `security_ipblocker_list` shows it (or as its `start-end` range) (`BlockIP::remove_ip`); refused if it is not there (the blocked entries are listed). Undo: `security_ipblocker_add`.
+- `security_hotlink_set` (enabled\*, allowed_sites, extensions, redirect_url, allow_direct): hotlink protection on (`Mime::add_hotlink`, then `Mime::enable_hotlinks` if it is still off) or off (`Mime::disable_hotlinks`). The account's own domains (http and https, with and without www) are always kept in the allowed sites, so the account's pages keep showing their images. Values not given are kept (defaults: jpg,jpeg,gif,png,bmp,webp; no redirect; direct access allowed). Refused: already off, nothing to change, extensions or addresses in another form. Undo: the previous settings, or off.
+- `security_privacy_set` (dir\*, enabled\*, name): password protection of a directory of the workspace on, with the name shown in the login box (default kept, else « Accès restreint »), or off (`DirectoryPrivacy::configure_directory_protection`). Users and passwords are not managed here (level 2): turning it on with no user says that nobody can enter until one is added in cPanel. Refused: not a directory, already in that state, outside the workspace; the directory is checked against the connector's protection. *Always asked*: removing a protection (the directory becomes readable by anyone). Undo: the previous state and name.
+- `logs_settings_set` (archive_logs, prune_archive, retention_days): log archiving settings (`LogManager::set_settings`); only the values that differ are sent; refused if nothing differs. `retention_days`: 0 = forever, -1 = host default, else days (up to 3650). *Always asked*: turning on the deletion of the previous month's archive, and keeping logs for less time than now. Undo: the previous values.
+- `ftp_sessions_kill` (login\*): closes the open FTP sessions of one FTP login, or all of them with `login = all` (`Ftp::kill_session`); refused if no session is open for it (the open logins are listed). Nothing is deleted; the client can connect again (a transfer in progress is cut).
+- `ssh_keys_deauthorize` (name\*): stops a public SSH key from opening sessions (API 2 `SSH::authkey`, `action=deauthorize`); the key file is kept and open sessions are not cut. Not a simple action: *always approved by the user*, even with "simple changes without asking". Refused: unknown key (the keys are listed), key already not authorised. Authorising a key again is not offered (the undo says where to do it in cPanel).
+- Exported helpers `parseIpEntry` and `ipDenyList`.
+
+### Fixed
+- Detection on a French cPanel: a feature turned off for the account answers « Vous ne disposez pas de la fonctionnalité « hotlink » » and was not recognised as "unavailable", so `security_hotlink_get` was offered and failed (seen on the real server). French messages are now recognised (fonctionnalité, ne disposez pas, désactivé, accès refusé, module/fonction inconnu, impossible de charger le module, n'existe pas, non pris en charge / disponible / installé).
+
+### Not checked on the real server yet
+- The group 5 tools (published before the install). On the test account the hotlink feature is off, so `security_hotlink_set` will be hidden there.
+
+### Tests
+- New `test/security-writes.test.mjs` (5 tests, fake cPanel with UAPI and API 2): IP forms (address, block, range, IPv6, bad forms); IP blocker list by UAPI and by API 2, block without asking, last-login address, loopback and too-large refusals, already blocked (also inside a block), 512 addresses asked, unblock and its refusal; hotlink on with the account's domains added and direct access kept, nothing to change, off with its undo, already off, tools hidden when the feature is off (French message); privacy on without asking, off always asked, already protected, not a directory, outside home, warning when no user; logs (harmless change without asking, deletion of archives and shorter retention asked, nothing to change); FTP (one login, unknown login, all, none open); SSH (always asked even with simple changes without asking, already not authorised, unknown key). `test/server.test.mjs`: a feature turned off on a French cPanel is unavailable. 158 tests.
+
 ## 0.37.1 — 2026-12-23
 
 Fix found during the real-server check of 0.37.0.

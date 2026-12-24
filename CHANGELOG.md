@@ -15,6 +15,24 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Checked on the real server (0.37.0)
 - `domains_redirects_set` / `domains_redirects_delete` on the main domain, on an unused path: temporary redirect to the home page created without asking (the address answered 302 to the home page), replaced by another destination of the account with `www = without` (`previous` and undo returned), loop refused, destination outside the account stopped at the approval (`why_asked` given, not approved), deleted (the address answers 404 again). The two redirects already on the account were not touched. Subdomains and aliases were not created: no tool can remove them yet (level 2).
 
+## 0.38.1 — 2026-12-24
+
+Messages corrected after the real-server check of 0.38.0.
+
+### Fixed
+- `security_privacy_set`: removing a protection always said the directory "becomes readable by anyone", also for a directory that is in no website (such as a folder at the root of the home folder). It now says which site's visitors can open it without a password (the directory is inside that domain's document root), or that it is in no website for now, or that this could not be checked. Removing a protection is still always asked.
+- `security_ipblocker_add`: refusing the address of the last cPanel login said "203.0.113.50 includes 203.0.113.50" for a single address; it now says the address is the one of the last cPanel login (a block or range still says which address it includes).
+
+### Checked on the real server (0.38.0, French cPanel of o2switch)
+- Detection: the features turned off for this account (backup, filerestoration, multiphp, multiphp_ini_editor, autossl, hotlink) are now recognised as unavailable from their French message; 7 read tools that were offered but always failed (`backups_list`, `backups_restore_list`, `backups_restore_find`, `backups_contents_check`, `php_versions_list`, `php_settings_list`, `ssl_autossl_exclusions_list`) are hidden, with `security_hotlink_get` and `security_hotlink_set`.
+- IP blocker: list read; one documentation address (203.0.113.x) and a /29 blocked without asking (cPanel wrote them as given); an address inside the /29 refused as already blocked; a /23 (512 addresses) stopped at the approval (not approved); a /8 refused; the address of the last cPanel login refused; both entries unblocked, the list is empty again.
+- `logs_settings_set`: archiving turned off then back on without asking; a 30-day retention stopped at the approval (not approved); settings back as before.
+- `security_privacy_set` on a test folder: protected without asking (name shown), protection removed after the owner's approval; the folder is back to unprotected.
+- Not tried: `ftp_sessions_kill` (no FTP session open), `ssh_keys_deauthorize` (the only key is the owner's working key).
+
+### Tests
+- `test/security-writes.test.mjs`: the refusal message for a single address and for a block; removing a protection inside a site names the domain, outside any site says so. 158 tests.
+
 ## 0.38.0 — 2026-12-24
 
 Level 1, group 5 of the planning document: security, logs, FTP and SSH. Also a detection fix found on the real server.

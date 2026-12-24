@@ -66,7 +66,7 @@ function fake({ uapiDeny = true, hotlinkFeature = true } = {}) {
     const h = routes[key];
     return h ? h() : ko(`Failed to load module “${key.split("/")[0]}”`);
   };
-  return { f, deny, hot, privacy, logs, keys, calls, sessions: () => sessions };
+  return { f, deny, hot, privacy, dirs, logs, keys, calls, sessions: () => sessions };
 }
 
 async function connect(opts = {}, approval = "connector_only") {
@@ -107,7 +107,8 @@ test("IP blocker: list (UAPI, else API 2), block, refuse own address and too lar
   assert.equal(c.asked.length, 0);
   assert.deepEqual(c.k.deny, ["198.51.100.0/24", "203.0.113.7"]);
   assert.match(r.json.undo, /security_ipblocker_remove avec ip = "203.0.113.7"/);
-  assert.match((await c.call("security_ipblocker_add", { ip: "203.0.113.0/26" })).text, /203\.0\.113\.50, the address of the last cPanel login/);
+  assert.match((await c.call("security_ipblocker_add", { ip: "203.0.113.0/26" })).text, /203\.0\.113\.0\/26 includes 203\.0\.113\.50, the address of the last cPanel login/);
+  assert.match((await c.call("security_ipblocker_add", { ip: "203.0.113.50" })).text, /^203\.0\.113\.50 is the address of the last cPanel login/);
   assert.match((await c.call("security_ipblocker_add", { ip: "127.0.0.0/8" })).text, /too many|loopback/);
   assert.match((await c.call("security_ipblocker_add", { ip: "10.0.0.0/8" })).text, /too many addresses/);
   assert.match((await c.call("security_ipblocker_add", { ip: "203.0.113.7" })).text, /already blocked/);
@@ -151,11 +152,15 @@ test("directory privacy: protect without asking (warns without users), removing 
   assert.deepEqual(c.k.privacy.get(`${H}/public_html/photos`), { protected: 1, auth_name: "Photos" });
   assert.match(on.json.undo, /enabled = false/);
   await c.call("security_privacy_set", { dir: "public_html/prive", enabled: false });
-  assert.equal(c.asked.length, 1); assert.match(c.asked[0], /lisible par tout le monde/);
+  assert.equal(c.asked.length, 1); assert.match(c.asked[0], /les visiteurs de example\.com pourront ouvrir \/home\/demo\/public_html\/prive sans mot de passe/);
   assert.equal(c.k.privacy.get(`${H}/public_html/prive`).protected, 0);
   assert.match((await c.call("security_privacy_set", { dir: "public_html/photos", enabled: true, name: "Photos" })).text, /already protected/);
   assert.match((await c.call("security_privacy_set", { dir: "public_html/absent", enabled: true })).text, /not a directory/);
   assert.equal((await c.call("security_privacy_set", { dir: "../autre", enabled: true })).error, true, "outside home refused");
+  c.k.privacy.set(`${H}/archives`, { protected: 1, auth_name: "A" });
+  c.k.dirs.add(`${H}/archives`);
+  await c.call("security_privacy_set", { dir: "archives", enabled: false });
+  assert.match(c.asked.at(-1), /n'est dans aucun site/);
   const ap = await connect({}, "always");
   await ap.call("security_privacy_set", { dir: "public_html/photos", enabled: true });
   assert.match(ap.asked[0], /Aucun utilisateur autorisé/);

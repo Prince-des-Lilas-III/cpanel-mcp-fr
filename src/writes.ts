@@ -1506,7 +1506,7 @@ WRITE_TOOLS.push(
       if ((e.family === 4 && e.size > 65536) || (e.family === 6 && e.size > 2 ** 96)) throw refuse(`${e.text} covers too many addresses (more than a /${e.family === 4 ? 16 : 32}): block smaller ranges.`);
       for (const lo of ["127.0.0.1", "::1"]) if (covers(e, lo)) throw refuse(`${e.text} includes the loopback address ${lo} (the server itself).`);
       const mine = await lastLoginIp(ctx);
-      if (mine && covers(e, mine)) throw refuse(`${e.text} includes ${mine}, the address of the last cPanel login (probably the owner's): not blocked.`);
+      if (mine && covers(e, mine)) throw refuse(e.size === 1 ? `${mine} is the address of the last cPanel login (probably the owner's): not blocked.` : `${e.text} includes ${mine}, the address of the last cPanel login (probably the owner's): not blocked.`);
       const now = await ipDenyList(ctx);
       if (now.some((x) => x.ip === e.text)) throw refuse(`${e.text} is already blocked.`);
       const inside = now.find((x) => { try { const p = parseIpEntry(x.ip); return isIP(e.text) ? covers(p, e.text) : false; } catch { return false; } });
@@ -1604,6 +1604,14 @@ WRITE_TOOLS.push(
       const before = await privacyOf(ctx, abs);
       const newName = name ?? (before.name || "Accès restreint");
       if (before.protected === enabled && (!enabled || newName === before.name)) throw refuse(`${abs} is already ${enabled ? `protected (« ${before.name} »)` : "not protected"}.`);
+      // Removing a protection only exposes files if the directory is inside a website.
+      let site: string | undefined;
+      if (!enabled) {
+        try {
+          const doms = await collectDomains(ctx);
+          site = doms.find((d) => d.document_root && (abs === d.document_root || abs.startsWith(`${d.document_root.replace(/\/$/, "")}/`)))?.domain;
+        } catch { site = "?"; }
+      }
       let users = 0;
       if (enabled) { try { users = asList((await ctx.client.uapi("DirectoryPrivacy", "list_users", { dir: abs })).data).length; } catch { /* unknown */ } }
       return {
@@ -1612,7 +1620,7 @@ WRITE_TOOLS.push(
           ...(enabled && !users ? ["Aucun utilisateur autorisé : personne ne pourra entrer tant qu'un utilisateur n'est pas ajouté dans cPanel"] : [])],
         undo: before.protected ? `security_privacy_set avec dir = "${abs}", enabled = true et name = "${before.name}"` : `security_privacy_set avec dir = "${abs}" et enabled = false`,
         target: { paths: [abs] },
-        ...(!enabled ? { alwaysAsk: `le dossier ${abs} devient lisible par tout le monde` } : {}),
+        ...(!enabled ? { alwaysAsk: site && site !== "?" ? `les visiteurs de ${site} pourront ouvrir ${abs} sans mot de passe` : site === "?" ? `${abs} n'est plus protégé par mot de passe (impossible de vérifier s'il est dans un site)` : `${abs} n'est plus protégé par mot de passe (il n'est dans aucun site pour l'instant : effet seulement s'il le devient)` } : {}),
       };
     },
     async run(ctx, { dir, enabled, name }) {

@@ -12,6 +12,9 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Added
 - The GitHub wiki is a copy of `README.md` and `docs/`, updated at each change on `main` (`.github/workflows/wiki.yml`). Edit `docs/`, not the wiki.
 
+### Checked on the real server (0.37.0)
+- `domains_redirects_set` / `domains_redirects_delete` on the main domain, on an unused path: temporary redirect to the home page created without asking (the address answered 302 to the home page), replaced by another destination of the account with `www = without` (`previous` and undo returned), loop refused, destination outside the account stopped at the approval (`why_asked` given, not approved), deleted (the address answers 404 again). The two redirects already on the account were not touched. Subdomains and aliases were not created: no tool can remove them yet (level 2).
+
 ## 0.37.1 — 2026-12-23
 
 Fix found during the real-server check of 0.37.0.

@@ -15,6 +15,24 @@ The Git history was rewritten on 2026-12-22 to remove personal data, so this fil
 ### Checked on the real server (0.37.0)
 - `domains_redirects_set` / `domains_redirects_delete` on the main domain, on an unused path: temporary redirect to the home page created without asking (the address answered 302 to the home page), replaced by another destination of the account with `www = without` (`previous` and undo returned), loop refused, destination outside the account stopped at the approval (`why_asked` given, not approved), deleted (the address answers 404 again). The two redirects already on the account were not touched. Subdomains and aliases were not created: no tool can remove them yet (level 2).
 
+## 0.39.0 — 2026-12-24
+
+Level 1, group 6 of the planning document: Git and Node.js.
+
+### Added
+- `git_repositories_modify` (repository\*, name, branch): display name or branch of a repository of cPanel's Git Version Control (`VersionControl::update`). The repository is found by name or folder. Switching the branch checks it out and pulls it from the remote, so the files of the folder change. Refused: nothing to change, unknown repository (the repositories are listed), a branch that is not in `available_branches`. *Always asked*: switching the branch of a folder that is, holds, or is inside a website's document root. Undo: the previous name and branch. The folder is checked against the connector's protection.
+- `git_repositories_pull` (repository\*): pulls the current branch of a cloned repository from its remote (`VersionControl::update` with the same branch, which is how cPanel pulls). Refused: a repository not cloned from a remote. *Always asked* when the folder is (or holds) a website: code from outside the account changes what the site runs. The answer gives the commit before and after; going back to the previous commit is not offered (command line).
+- `git_deployments_run` (repository\*): runs the deployment (`VersionControlDeployment::create`), that is the commands of the repository's `.cpanel.yml`, which the approval shows (up to 30 lines, secrets masked). Not a simple action: *always approved by the user*. Refused when cPanel says the repository is not deployable (no `.cpanel.yml`, no branch, or uncommitted changes). The deployment runs in the background (`deploy_id`, log path; follow it with `git_deployments_list`).
+- `nodejs_apps_enable` (name\*, enabled\*): turns an application of cPanel's Application Manager (Passenger) on or off (`PassengerApps::enable_application` / `disable_application`). Refused: unknown application, already in that state; the message says when the Application Manager has none (applications made with CloudLinux "Setup Node.js App", as on o2switch, are not managed by this API). *Always asked*: turning one off (it stops answering). Undo: the other state.
+- `nodejs_apps_restart` (app\*): restarts an application at its next request by writing `tmp/restart.txt` in its folder (`tmp` created if missing). `app` is an Application Manager name, or a folder of the workspace holding `package.json`, `passenger_wsgi.py`, `app.js`, `server.js` or `config.ru`, so CloudLinux applications can be restarted too. The connector's own folder is asked every time (connector protection).
+- `nodejs_apps_deps_install` (name\*, type = npm | pip | gem): installs the dependencies of an Application Manager application (`PassengerApps::ensure_deps`); refused if the matching file (package.json, requirements.txt, Gemfile) is missing. Not a simple action: *always approved by the user* (package install scripts run on the account). Runs in the background (`task_id`).
+
+### Not checked on the real server yet
+- The test account has no repository in cPanel's Git Version Control and no application in the Application Manager (the connector itself is a CloudLinux application), so only `nodejs_apps_restart` on a folder can be tried there.
+
+### Tests
+- New `test/git-node-writes.test.mjs` (4 tests, fake cPanel keeping repositories, applications and files): tools offered; rename and branch switch of a repository outside any site without asking, branch switch of a site asked, unknown branch, nothing to change, unknown repository, pull of a site asked with the new commit, pull of a repository not cloned refused; deploy always asked with the `.cpanel.yml` lines shown, not deployable refused; application off asked, on not asked, already on, unknown; restart by name (tmp created) and by CloudLinux folder, folder without application files, unknown; dependencies always asked with the exact path, missing requirements.txt. 162 tests.
+
 ## 0.38.1 — 2026-12-24
 
 Messages corrected after the real-server check of 0.38.0.

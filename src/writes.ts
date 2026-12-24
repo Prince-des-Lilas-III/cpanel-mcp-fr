@@ -1726,3 +1726,206 @@ function hotlinkTarget(before: { enabled?: boolean; sites: string[]; extensions:
   const sites = [...new Set([...own, ...given.map((s) => s.replace(/\/+$/, ""))])];
   return { sites, extensions: (a.extensions ?? (before.extensions || "jpg,jpeg,gif,png,bmp,webp")).replace(/\s+/g, ""), redirect: a.redirect_url ?? before.redirect, allowDirect: a.allow_direct ?? (before.sites.length || before.enabled ? before.allowDirect : true) };
 }
+
+// ---------------------------------------------------------------- level 1, group 6: Git and Node.js
+
+async function reposOf(ctx: Context): Promise<any[]> { return asList((await ctx.client.uapi("VersionControl", "retrieve")).data); }
+async function repoOf(ctx: Context, which: string): Promise<any> {
+  const repos = await reposOf(ctx);
+  const abs = which.startsWith("/") ? which.replace(/\/+$/, "") : undefined;
+  const r = repos.find((x: any) => x.name === which || String(x.repository_root ?? "").replace(/\/+$/, "") === (abs ?? `${homeDir(ctx)}/${which.replace(/^\/+|\/+$/g, "")}`));
+  if (!r) throw refuse(`No Git repository "${which}" in cPanel${repos.length ? ` (repositories: ${repos.map((x: any) => x.name).join(", ")})` : " (cPanel's Git Version Control has none)"}.`);
+  return r;
+}
+/** The website whose document root holds this folder (or is inside it), if any. */
+async function siteOf(ctx: Context, abs: string): Promise<string | undefined> {
+  try {
+    for (const d of await collectDomains(ctx)) {
+      const root = String(d.document_root ?? "").replace(/\/+$/, "");
+      if (root && (abs === root || abs.startsWith(`${root}/`) || root.startsWith(`${abs}/`))) return d.domain;
+    }
+  } catch { /* unknown */ }
+  return undefined;
+}
+const REPO = z.string().trim().min(1).max(500).describe("Repository name, or its folder (as git_repositories_list shows it)");
+const sha = (x: any) => String(x?.identifier ?? "").slice(0, 10);
+
+async function passengerApps(ctx: Context): Promise<{ name: string; path: string; domain?: string; enabled: boolean }[]> {
+  const d = (await ctx.client.uapi("PassengerApps", "list_applications")).data ?? {};
+  return Object.entries(Array.isArray(d) ? Object.fromEntries(d.map((a: any) => [a.name, a])) : d).map(([name, a]: [string, any]) => ({ name, path: String(a.path ?? "").replace(/\/+$/, ""), domain: a.domain, enabled: a.enabled === 1 || a.enabled === true || a.enabled === "1" }));
+}
+/** An application folder: a Passenger app by name, or a folder of the workspace with a package.json / passenger_wsgi.py / app.js (CloudLinux apps). */
+async function appFolder(ctx: Context, app: string): Promise<{ path: string; name?: string }> {
+  let apps: Awaited<ReturnType<typeof passengerApps>> = [];
+  try { apps = await passengerApps(ctx); } catch { /* none */ }
+  const byName = apps.find((a) => a.name === app);
+  if (byName) return { path: byName.path, name: byName.name };
+  const abs = resolvePath(ctx, app).replace(/\/+$/, "");
+  if (!(await folderExists(ctx, abs))) throw refuse(`No application named "${app}"${apps.length ? ` (applications: ${apps.map((a) => a.name).join(", ")})` : ""} and no folder ${abs}.`);
+  for (const f of ["package.json", "passenger_wsgi.py", "app.js", "server.js", "config.ru"]) if (await infoOf(ctx, `${abs}/${f}`)) return { path: abs, name: apps.find((a) => a.path === abs)?.name };
+  throw refuse(`${abs} does not look like an application folder (no package.json, passenger_wsgi.py, app.js, server.js or config.ru).`);
+}
+
+WRITE_TOOLS.push(
+  {
+    name: "git_repositories_modify",
+    simple: true,
+    title: "Rename a Git repository or switch its branch",
+    description: "Display name or branch of a repository of cPanel's Git Version Control. Switching the branch checks it out and pulls it from the remote, so the files of the folder change: always asked when the folder is (or holds) a website",
+    input: { repository: REPO, name: z.string().trim().min(1).max(100).regex(/^[^<>"\\\r\n]+$/).optional().describe("New display name"), branch: z.string().trim().min(1).max(200).regex(/^[A-Za-z0-9._\/-]+$/).optional().describe("Branch to switch to (one of available_branches)") },
+    requires: "git_repositories_list",
+    async preview(ctx, { repository, name, branch }) {
+      const r = await repoOf(ctx, repository);
+      const root = String(r.repository_root);
+      if (!name && !branch) throw refuse("Give name and/or branch.");
+      if ((!name || name === r.name) && (!branch || branch === r.branch)) throw refuse("Nothing to change.");
+      const branches = asList(r.available_branches).map(String);
+      if (branch && branch !== r.branch && branches.length && !branches.includes(branch)) throw refuse(`No branch ${branch} (branches: ${branches.join(", ")}).`);
+      const site = branch && branch !== r.branch ? await siteOf(ctx, root) : undefined;
+      return {
+        summary: `Dépôt ${r.name} : ${[name && name !== r.name ? `nom « ${name} »` : "", branch && branch !== r.branch ? `branche ${branch}` : ""].filter(Boolean).join(", ")}`,
+        details: [`Dossier : ${root}`, `Avant : nom « ${r.name} », branche ${r.branch}${sha(r.last_update) ? ` (commit ${sha(r.last_update)})` : ""}`, ...(branch && branch !== r.branch ? ["Les fichiers du dossier passent à la branche demandée, mise à jour depuis le dépôt distant"] : [])],
+        undo: `git_repositories_modify avec repository = "${root}"${name && name !== r.name ? `, name = "${r.name}"` : ""}${branch && branch !== r.branch ? `, branch = "${r.branch}"` : ""}`,
+        target: { paths: [root] },
+        ...(site ? { alwaysAsk: `le site ${site} passe à la branche ${branch}` } : {}),
+      };
+    },
+    async run(ctx, { repository, name, branch }) {
+      const r = await repoOf(ctx, repository);
+      const p: Record<string, string> = { repository_root: String(r.repository_root) };
+      if (name && name !== r.name) p.name = name;
+      if (branch && branch !== r.branch) p.branch = branch;
+      const d = (await ctx.client.uapi("VersionControl", "update", p)).data ?? {};
+      return { repository: d.repository_root ?? r.repository_root, name: d.name, branch: d.branch, commit: sha(d.last_update) || undefined };
+    },
+  },
+  {
+    name: "git_repositories_pull",
+    simple: true,
+    title: "Update a Git repository from its remote",
+    description: "Pulls the current branch of a cloned repository from its remote (VersionControl::update with the same branch). Always asked when the folder is (or holds) a website, since code from outside the account changes what the site runs",
+    input: { repository: REPO },
+    requires: "git_repositories_list",
+    async preview(ctx, { repository }) {
+      const r = await repoOf(ctx, repository);
+      const root = String(r.repository_root);
+      if (!r.source_repository?.url) throw refuse(`${r.name} was not cloned from a remote: nothing to pull.`);
+      const site = await siteOf(ctx, root);
+      return {
+        summary: `Mettre à jour le dépôt ${r.name} (branche ${r.branch}) depuis ${r.source_repository.url}`,
+        details: [`Dossier : ${root}`, `Commit actuel : ${sha(r.last_update) || "?"}${r.last_update?.message ? ` « ${String(r.last_update.message).slice(0, 80)} »` : ""}`],
+        undo: `revenir au commit ${sha(r.last_update) || "précédent"} se fait en ligne de commande (git reset) : cet outil ne le propose pas`,
+        target: { paths: [root] },
+        ...(site ? { alwaysAsk: `le code du site ${site} est remplacé par celui du dépôt distant` } : {}),
+      };
+    },
+    async run(ctx, { repository }) {
+      const r = await repoOf(ctx, repository);
+      const d = (await ctx.client.uapi("VersionControl", "update", { repository_root: String(r.repository_root), branch: String(r.branch) })).data ?? {};
+      return { repository: r.repository_root, branch: d.branch ?? r.branch, before: sha(r.last_update) || undefined, now: sha(d.last_update) || undefined, message: d.last_update?.message, changed: sha(r.last_update) !== sha(d.last_update) };
+    },
+  },
+  {
+    name: "git_deployments_run",
+    simple: false,
+    title: "Deploy a Git repository",
+    description: "Runs the deployment of a repository: the commands of its .cpanel.yml (shown before). Always approved by the user, since those commands run on the account",
+    input: { repository: REPO },
+    requires: "git_deployments_list",
+    async preview(ctx, { repository }) {
+      const r = await repoOf(ctx, repository);
+      const root = String(r.repository_root);
+      if (!Number(r.deployable)) throw refuse(`${r.name} cannot be deployed: it needs a .cpanel.yml committed at its top, a branch and no uncommitted change.`);
+      let yml = "";
+      try { yml = String((await ctx.client.uapi("Fileman", "get_file_content", { dir: root, file: ".cpanel.yml" })).data?.content ?? ""); } catch { /* shown as unknown */ }
+      const lines = yml.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim());
+      return {
+        summary: `Déployer le dépôt ${r.name} (branche ${r.branch}, commit ${sha(r.last_update) || "?"})`,
+        details: [`Dossier : ${root}`, lines.length ? `.cpanel.yml (${lines.length} lignes) :` : ".cpanel.yml illisible", ...scrub(lines.slice(0, 30).join("\n")).split("\n").map((l) => `  ${l}`), ...(lines.length > 30 ? [`  … ${lines.length - 30} lignes de plus`] : [])],
+        undo: "un déploiement ne s'annule pas : redéployer une version précédente après être revenu à son commit",
+        target: { paths: [root] },
+        alwaysAsk: "exécute les commandes du fichier .cpanel.yml sur le compte",
+      };
+    },
+    async run(ctx, { repository }) {
+      const r = await repoOf(ctx, repository);
+      const d = (await ctx.client.uapi("VersionControlDeployment", "create", { repository_root: String(r.repository_root) })).data ?? {};
+      return { repository: r.repository_root, deploy_id: d.deploy_id, log: d.log_path, note: "The deployment runs in the background: follow it with git_deployments_list." };
+    },
+  },
+  {
+    name: "nodejs_apps_enable",
+    simple: true,
+    title: "Turn a Node.js / Python application on or off",
+    description: "Turns on or off an application of cPanel's Application Manager (Passenger). Turning one off makes it stop answering: always asked",
+    input: { name: z.string().trim().min(1).max(100).describe("Application name, as nodejs_apps_list shows it"), enabled: z.boolean().describe("On or off") },
+    requires: "nodejs_apps_list",
+    async preview(ctx, { name, enabled }) {
+      const apps = await passengerApps(ctx);
+      const a = apps.find((x) => x.name === name);
+      if (!a) throw refuse(`No application named "${name}" in the Application Manager${apps.length ? ` (applications: ${apps.map((x) => x.name).join(", ")})` : " (it has none; applications made with \"Setup Node.js App\" are not managed by this API)"}.`);
+      if (a.enabled === enabled) throw refuse(`${name} is already ${enabled ? "on" : "off"}.`);
+      return {
+        summary: `Application ${name} : ${enabled ? "activée" : "désactivée"}`,
+        details: [`Dossier : ${a.path}`, `Adresse : ${a.domain ?? "?"}`],
+        undo: `nodejs_apps_enable avec name = "${name}" et enabled = ${!enabled}`,
+        target: { paths: [a.path], ...(a.domain ? { domains: [a.domain] } : {}) },
+        ...(!enabled ? { alwaysAsk: `l'application ${name} ne répondra plus${a.domain ? ` sur ${a.domain}` : ""}` } : {}),
+      };
+    },
+    async run(ctx, { name, enabled }) {
+      await ctx.client.uapi("PassengerApps", enabled ? "enable_application" : "disable_application", { name });
+      return { name, enabled: (await passengerApps(ctx)).find((x) => x.name === name)?.enabled };
+    },
+  },
+  {
+    name: "nodejs_apps_restart",
+    simple: true,
+    title: "Restart a Node.js / Python application",
+    description: "Restarts an application at its next request by writing its tmp/restart.txt (Passenger; also works for applications made with CloudLinux \"Setup Node.js App\"). Give an application name or its folder",
+    input: { app: z.string().trim().min(1).max(1000).describe("Application name (nodejs_apps_list), or its folder relative to your workspace") },
+    requires: "nodejs_apps_list",
+    async preview(ctx, { app }) {
+      const a = await appFolder(ctx, app);
+      return {
+        summary: `Redémarrer l'application ${a.name ?? a.path}`,
+        details: [`Dossier : ${a.path}`, "Écrit tmp/restart.txt : l'application redémarre à sa prochaine requête (quelques secondes sans réponse possibles)"],
+        undo: "rien à annuler",
+        target: { paths: [`${a.path}/tmp/restart.txt`] },
+      };
+    },
+    async run(ctx, { app }) {
+      const a = await appFolder(ctx, app);
+      if (!(await folderExists(ctx, `${a.path}/tmp`))) await ctx.client.api2("Fileman", "mkdir", { path: a.path, name: "tmp", permissions: "0755" });
+      await ctx.client.uapi("Fileman", "save_file_content", { dir: `${a.path}/tmp`, file: "restart.txt", content: new Date().toISOString(), from_charset: "UTF-8", to_charset: "UTF-8", fallback: 0 });
+      return { app: a.name ?? a.path, restart_file: `${a.path}/tmp/restart.txt`, note: "Restarts at its next request." };
+    },
+  },
+  {
+    name: "nodejs_apps_deps_install",
+    simple: false,
+    title: "Install the dependencies of an application",
+    description: "Installs the packages of an Application Manager application (npm from package.json, pip from requirements.txt, gem from Gemfile). Always approved by the user: installing packages runs their install scripts",
+    input: { name: z.string().trim().min(1).max(100).describe("Application name, as nodejs_apps_list shows it"), type: z.enum(["npm", "pip", "gem"]).default("npm") },
+    requires: "nodejs_apps_list",
+    async preview(ctx, { name, type }) {
+      const apps = await passengerApps(ctx);
+      const a = apps.find((x) => x.name === name);
+      if (!a) throw refuse(`No application named "${name}" in the Application Manager${apps.length ? ` (applications: ${apps.map((x) => x.name).join(", ")})` : " (it has none)"}.`);
+      const file = { npm: "package.json", pip: "requirements.txt", gem: "Gemfile" }[type as "npm" | "pip" | "gem"];
+      if (!(await infoOf(ctx, `${a.path}/${file}`))) throw refuse(`${a.path} has no ${file}.`);
+      return {
+        summary: `Installer les dépendances ${type} de ${name}`,
+        details: [`Dossier : ${a.path}`, `D'après ${file} ; peut prendre plusieurs minutes`],
+        undo: "rien à annuler simplement (les paquets installés restent)",
+        target: { paths: [a.path] },
+        alwaysAsk: "installe des paquets venus de l'extérieur, dont les scripts d'installation s'exécutent sur le compte",
+      };
+    },
+    async run(ctx, { name, type }) {
+      const a = (await passengerApps(ctx)).find((x) => x.name === name)!;
+      const d = (await ctx.client.uapi("PassengerApps", "ensure_deps", { app_path: `${a.path}/`, type })).data ?? {};
+      return { name, task_id: d.task_id, note: "The install runs in the background and can take minutes." };
+    },
+  },
+);

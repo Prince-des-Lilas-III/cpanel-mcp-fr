@@ -116,7 +116,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   │   └── ftp_accounts_delete ...... [v2] login, confirm: deletes the FTP account (files are kept)
 │   └── sessions
 │       ├── ftp_sessions_list ........ open FTP connections: account, address, activity, since when
-│       └── ftp_sessions_kill ........ [v2] login: closes an FTP connection
+│       └── ftp_sessions_kill ........ [v2] login*: closes the open FTP sessions of one login, or of all (login = all); nothing is deleted, the client can connect again. Done (0.38.0)
 ├── ssh                           (every action is confirmed by the user in their client)
 │   ├── ssh_access_get ............... [v2] SSH access status: enabled, host, port, allowed IPs / allowed limit, authorised keys
 │   ├── access
@@ -127,7 +127,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   │   ├── ssh_keys_list ............ public keys: name, type, SHA256 fingerprint, authorised or not; private keys never requested (cPanel API 2)
 │   │   ├── ssh_keys_import .......... [v2] name, public_key: imports a public key; refuses anything that looks like a private key
 │   │   ├── ssh_keys_authorize ....... [v2] name: authorises a key to log in. Confirmed by the user in their client
-│   │   ├── ssh_keys_deauthorize ..... [v2] name: removes a key's authorisation
+│   │   ├── ssh_keys_deauthorize ..... [v2] name*: removes a key's authorisation; the key file is kept, open sessions are not cut. Always approved by the user; authorising it again is done in cPanel. Done (0.38.0)
 │   │   └── ssh_keys_delete .......... [v2] name: deletes a public key. Confirmed by the user in their client
 │   └── commands
 │       ├── ssh_commands_run ......... [v2] command, cwd, timeout_s: runs a command on the server; each command is shown as is and confirmed by the user before it runs
@@ -155,12 +155,12 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 ├── git
 │   ├── git_repositories_list ........ Git™ Version Control repositories and deployments
 │   ├── git_repositories_create ...... [v2] clone_url, path, name: clones a remote repository into a folder, or creates an empty one
-│   ├── git_repositories_modify ...... [v2] repository, name, branch: changes the display name or the tracked branch
-│   ├── git_repositories_pull ........ [v2] repository: updates the repository from its remote
+│   ├── git_repositories_modify ...... [v2] repository*, name, branch: changes the display name or the branch; switching the branch updates the files from the remote, and is always asked when the folder is (or holds) a website. Done (0.39.0)
+│   ├── git_repositories_pull ........ [v2] repository*: updates a cloned repository from its remote (current branch); always asked when the folder is (or holds) a website; no way back to the previous commit offered. Done (0.39.0)
 │   ├── git_repositories_delete ...... [v2] repository, confirm: stops managing the repository in cPanel (files are kept)
 │   └── deployments
 │       ├── git_deployments_list ..... repository: deployment history: queued, started, succeeded or failed, commit and message
-│       ├── git_deployments_run ...... [v2] repository, confirm: runs the deployment described by .cpanel.yml
+│       ├── git_deployments_run ...... [v2] repository*: runs the commands of .cpanel.yml, shown in the approval; always approved by the user; runs in the background, follow it with git_deployments_list. Done (0.39.0)
 │       └── git_deployments_rollback ... [v2] repository, target: back to the previous deployment (or a backup of the folder), only if a restorable state exists; snapshot before, comparison after. Confirmed by the user in their client
 ├── email
 │   ├── accounts
@@ -327,31 +327,31 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 │   ├── logs_access_read ............. [idea] domain, lines, search: last lines of a domain's access log, with a filter (to check: raw logs are compressed, reading through the API uncertain)
 │   ├── logs_archives_list ........... monthly access log archives kept in the account, with their size
 │   ├── logs_settings_get ............ whether logs are archived each month and old archives deleted
-│   ├── logs_settings_set ............ [v2] archive, prune: changes those settings
+│   ├── logs_settings_set ............ [v2] archive_logs, prune_archive, retention_days: changes those settings (retention: 0 = forever, -1 = host default); turning on the deletion of archives, or keeping logs for less time, is always asked. Done (0.38.0)
 │   ├── logs_phperrors_list .......... domain: PHP error_log files of a website, with size and date (read them with files_read)
 │   └── logs_access_analyze .......... domain, max_lines, keep_query: status codes, top pages, errors, robots and browsers, traffic per hour, attacks (wp-login, xmlrpc, .env/.git probes, SQL injection). IPs anonymised, query strings dropped by default (GDPR); raw lines never returned
 ├── nodejs                        (Passenger applications (« Setup Node.js App »); to check: o2switch's CloudLinux selector may not list them)
 │   ├── nodejs_apps_list ............. applications: name, folder, domain and address, mode, state; environment variables by name only (never the values)
-│   ├── nodejs_apps_restart .......... [v2] name: restarts an application
-│   ├── nodejs_apps_enable ........... [v2] name, enabled: turns an application on or off
+│   ├── nodejs_apps_restart .......... [v2] app*: restarts an application at its next request (tmp/restart.txt); a name, or a folder of the workspace, so CloudLinux « Setup Node.js App » applications work too. Done (0.39.0)
+│   ├── nodejs_apps_enable ........... [v2] name*, enabled*: turns an application of the Application Manager on or off (not the CloudLinux ones); turning one off is always asked. Done (0.39.0)
 │   ├── nodejs_apps_modify ........... [v2] name, domain, base_uri, mode, env_name: changes domain, address, mode or an environment variable (secret values read from the settings file, never given by the AI)
-│   ├── nodejs_apps_deps_install ..... [v2] name: installs the dependencies (npm install)
+│   ├── nodejs_apps_deps_install ..... [v2] name*, type (npm, pip, gem): installs the dependencies of an Application Manager application, in the background; always approved by the user, since install scripts run on the account. Done (0.39.0)
 │   └── nodejs_apps_versions_list .... [idea] available Node.js and Python versions (to check: o2switch's CloudLinux selector)
 ├── security
 │   ├── security_lastlogin_get ....... IP address of the last cPanel login (an unknown address is a warning sign)
 │   ├── ipblocker
-│   │   ├── security_ipblocker_list ... [idea] blocked addresses (to check: no list function in the API, read from .htaccess rules)
-│   │   ├── security_ipblocker_add ... [v2] ip: blocks an address, range or network (CIDR); refuses to block the user's current address
-│   │   └── security_ipblocker_remove ... [v2] ip: unblocks an address
+│   │   ├── security_ipblocker_list ... blocked addresses and ranges: entry, first and last address
+│   │   ├── security_ipblocker_add ... [v2] ip*: blocks an address, a range or a network (CIDR), IPv4 or IPv6; refuses the address of the last cPanel login, loopback and blocks larger than a /16 (IPv4) or /32 (IPv6); more than 256 addresses are always asked. Done (0.38.0)
+│   │   └── security_ipblocker_remove ... [v2] ip*: unblocks an entry, as security_ipblocker_list shows it. Done (0.38.0)
 │   ├── privacy
 │   │   ├── security_privacy_list .... dir: sub-folders and their protection
 │   │   ├── security_privacy_get ..... dir: protection of a folder: name shown, allowed users (never their passwords)
-│   │   ├── security_privacy_set ..... [v2] dir, enabled, name: turns a folder's protection on or off
+│   │   ├── security_privacy_set ..... [v2] dir*, enabled*, name: turns a folder's password protection on or off; users are managed in cPanel for now; removing a protection is always asked. Done (0.38.0)
 │   │   ├── security_privacy_users_add ... [v2] dir, user: adds a user; password generated locally, saved in the settings file, never shown
 │   │   └── security_privacy_users_delete ... [v2] dir, user: removes a user
 │   ├── hotlink
 │   │   ├── security_hotlink_get ..... on or off, allowed sites, protected extensions, redirect
-│   │   └── security_hotlink_set ..... [v2] enabled, allowed_urls, extensions, redirect_url: turns on, sets or removes the protection
+│   │   └── security_hotlink_set ..... [v2] enabled*, allowed_sites, extensions, redirect_url, allow_direct: turns on, sets or removes the protection; the account's own domains always stay allowed. Done (0.38.0)
 │   ├── modsecurity
 │   │   ├── security_modsecurity_list ... whether ModSecurity is on for each domain
 │   │   └── security_modsecurity_set ... [v2] domains, enabled: turns ModSecurity on or off for domains; turning it off is confirmed by the user in their client
@@ -428,6 +428,7 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 | `files_list`, `files_read`, `files_info_get` | `Fileman` |
 | `ftp_accounts_list` | `Ftp::list_ftp_with_disk` |
 | `git_repositories_list` | `VersionControl`, `VersionControlDeployment` |
+| `git_repositories_modify`, `git_repositories_pull` | `VersionControl::update` |
 | `account_disk_get` | `Quota`, `Email`, `Mysql` |
 | `email_accounts_list`, `email_forwarders_list`, `email_autoresponders_list`, `email_autoresponders_get`, `email_lists_list`, `email_filters_list`, `email_filters_get`, `email_spam_get` | `Email` |
 | `email_forwarders_create`, `email_forwarders_delete` | `Email::add_forwarder`, `Email::delete_forwarder` |
@@ -450,22 +451,33 @@ cpanel-mcp-fr                          [v2] = planned for v2 (write operations, 
 | `contacts_settings_get`, `calendars_delegates_list` | `DAV::get_calendar_contacts_config`, `DAV::has_shared_global_addressbook`, `CCS::list_delegates` |
 | `security_lastlogin_get` | `LastLogin::get_last_or_current_logged_in_ip` |
 | `security_privacy_list`, `security_privacy_get` | `DirectoryPrivacy::list_directories`, `is_directory_protected`, `list_users` |
+| `security_privacy_set` | `DirectoryPrivacy::configure_directory_protection` |
+| `security_ipblocker_list` | `DenyIp::listdenyips` (UAPI, else API 2) |
+| `security_ipblocker_add`, `security_ipblocker_remove` | `BlockIP::add_ip`, `BlockIP::remove_ip` |
 | `security_hotlink_get` | `Mime::list_hotlinks` |
+| `security_hotlink_set` | `Mime::add_hotlink`, `enable_hotlinks`, `disable_hotlinks` |
 | `security_modsecurity_list` | `ModSecurity::list_domains` |
 | `files_indexes_list`, `files_indexes_get` | `DirectoryIndexes::list_directories`, `get_indexing` |
 | `ftp_sessions_list` | `Ftp::list_sessions` |
+| `ftp_sessions_kill` | `Ftp::kill_session` |
 | `stats_sites_list` | `Stats::list_sites` |
 | `logs_archives_list`, `logs_settings_get`, `logs_phperrors_list` | `LogManager::list_archives`, `get_settings`, `list_error_logs` |
+| `logs_settings_set` | `LogManager::set_settings` |
 | `backups_restore_list`, `backups_restore_find` | `Restore::directory_listing`, `Restore::query_file_info` |
 | `nodejs_apps_list` | `PassengerApps::list_applications` |
+| `nodejs_apps_enable` | `PassengerApps::enable_application`, `disable_application` |
+| `nodejs_apps_restart` | `Fileman::save_file_content` (`tmp/restart.txt`) |
+| `nodejs_apps_deps_install` | `PassengerApps::ensure_deps` |
 | `php_compatibility_check` | `Fileman::get_file_content` on composer.json / composer.lock / WordPress headers, `LangPHP::php_get_vhost_versions` |
 | `website_checks_run`, `website_checks_list` | HTTPS to the account's own domains, `Stats::get_site_errors` |
 | `backups_contents_check` | `Restore::query_file_info`, `Fileman::get_file_information` |
 | `email_folders_list` | IMAP `LIST` / `STATUS` (mailbox password from the settings file) |
 | `files_trash_list` | `Fileman::list_files` on `~/.trash` |
 | `git_deployments_list` | `VersionControlDeployment::retrieve` |
+| `git_deployments_run` | `VersionControlDeployment::create` |
 | `cron_jobs_list`, `cron_email_get` | API 2 `Cron::listcron`, `Cron::get_email` |
 | `ssh_keys_list` | API 2 `SSH::listkeys`, `SSH::fetchkey` (public keys only) |
+| `ssh_keys_deauthorize` | API 2 `SSH::authkey` |
 | `calendars_*`, `contacts_*` | CalDAV / CardDAV `PROPFIND` and `REPORT` on the cPanel calendar server (port 2080) |
 | `account_overview_get` | `Variables`, `Quota`, `DomainInfo`, `LangPHP`, `PassengerApps`, `Mysql` |
 | `output_page_get` | none (pages of a previous result, kept in memory 10 minutes) |

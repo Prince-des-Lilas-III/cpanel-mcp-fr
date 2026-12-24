@@ -116,7 +116,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   │   └── ftp_accounts_delete ...... [v2] login, confirm : Supprime le compte FTP (les fichiers restent)
 │   └── sessions
 │       ├── ftp_sessions_list ........ Connexions FTP ouvertes : compte, adresse, activité, depuis quand
-│       └── ftp_sessions_kill ........ [v2] login : Coupe une connexion FTP
+│       └── ftp_sessions_kill ........ [v2] login* : Ferme les sessions FTP ouvertes d'un identifiant, ou toutes (login = all) ; rien n'est supprimé, le client peut se reconnecter. Fait (0.38.0)
 ├── ssh                           (toute action est confirmée par l'utilisateur dans son client)
 │   ├── ssh_access_get ............... [v2] État de l'accès SSH : activé ou non, hôte, port, IP autorisées / limite autorisée, clés autorisées
 │   ├── access
@@ -127,7 +127,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   │   ├── ssh_keys_list ............ Clés publiques : nom, type, empreinte SHA256, autorisée ou non ; aucune clé privée n'est jamais demandée (API2 de cPanel)
 │   │   ├── ssh_keys_import .......... [v2] name, public_key : Importe une clé publique ; refuse tout texte qui ressemble à une clé privée
 │   │   ├── ssh_keys_authorize ....... [v2] name : Autorise une clé à se connecter. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
-│   │   ├── ssh_keys_deauthorize ..... [v2] name : Retire l'autorisation d'une clé
+│   │   ├── ssh_keys_deauthorize ..... [v2] name* : Retire l'autorisation d'une clé ; son fichier est gardé, les sessions ouvertes ne sont pas coupées. Toujours autorisé par l'utilisateur ; la réautoriser se fait dans cPanel. Fait (0.38.0)
 │   │   └── ssh_keys_delete .......... [v2] name : Supprime une clé publique. Confirmation demandée à l'utilisateur dans son client (pas par un paramètre que l'IA pourrait remplir).
 │   └── commands
 │       ├── ssh_commands_run ......... [v2] command, cwd, timeout_s : Exécute une commande sur le serveur. Chaque commande est montrée telle quelle et confirmée par l'utilisateur avant de partir ; sans client capable de demander cette confirmation, l'outil refuse. Clé privée lue localement, empreinte du serveur vérifiée, sortie tronquée.
@@ -155,12 +155,12 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 ├── git
 │   ├── git_repositories_list ........ Dépôts Git™ Version Control et déploiements
 │   ├── git_repositories_create ...... [v2] clone_url, path, name : Clone un dépôt distant dans un dossier du compte, ou crée un dépôt vide
-│   ├── git_repositories_modify ...... [v2] repository, name, branch : Change le nom affiché ou la branche suivie
-│   ├── git_repositories_pull ........ [v2] repository : Met à jour le dépôt depuis le dépôt distant
+│   ├── git_repositories_modify ...... [v2] repository*, name, branch : Change le nom affiché ou la branche ; changer de branche met à jour les fichiers depuis le dépôt distant, et est toujours demandé quand le dossier est (ou contient) un site. Fait (0.39.0)
+│   ├── git_repositories_pull ........ [v2] repository* : Met à jour un dépôt cloné depuis le dépôt distant (branche actuelle) ; toujours demandé quand le dossier est (ou contient) un site ; pas de retour au commit précédent proposé. Fait (0.39.0)
 │   ├── git_repositories_delete ...... [v2] repository, confirm : Retire le dépôt de la gestion cPanel (les fichiers restent)
 │   └── deployments
 │       ├── git_deployments_list ..... repository : Historique des déploiements : mis en file, démarré, réussi ou échoué, commit déployé et son message
-│       ├── git_deployments_run ...... [v2] repository, confirm : Lance le déploiement décrit par .cpanel.yml
+│       ├── git_deployments_run ...... [v2] repository* : Lance les commandes de .cpanel.yml, affichées dans la demande ; toujours autorisé par l'utilisateur ; tourne en arrière-plan, à suivre avec git_deployments_list. Fait (0.39.0)
 │       └── git_deployments_rollback ... [v2] repository, target : Revient au déploiement précédent d'un dépôt (commit déployé avant) ou, à défaut, restaure le dossier depuis une sauvegarde ; uniquement si un état restaurable existe ; instantané website_snapshot_take avant, comparaison après. Confirmation demandée à l'utilisateur dans son client.
 ├── email
 │   ├── accounts
@@ -327,31 +327,31 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 │   ├── logs_access_read ............. [idée] domain, lines, search : Dernières lignes du journal d'accès d'un domaine, avec filtre (adresse, page, code HTTP) (à vérifier : journaux bruts compressés, lecture par l'API incertaine)
 │   ├── logs_archives_list ........... Archives mensuelles des journaux d'accès gardées dans le compte, avec leur taille
 │   ├── logs_settings_get ............ Archivage mensuel des journaux activé ou non, suppression des anciennes archives
-│   ├── logs_settings_set ............ [v2] archive, prune : Change ces réglages
+│   ├── logs_settings_set ............ [v2] archive_logs, prune_archive, retention_days : Change ces réglages (conservation : 0 = sans limite, -1 = réglage de l'hébergeur) ; activer la suppression des archives ou garder les journaux moins longtemps est toujours demandé. Fait (0.38.0)
 │   ├── logs_phperrors_list .......... domain : Fichiers error_log de PHP d'un site, avec taille et date (lecture avec files_read)
 │   └── logs_access_analyze .......... domain, max_lines, keep_query : Analyse des dernières lignes du journal d'accès : codes HTTP, pages les plus demandées, erreurs, robots et navigateurs, trafic par heure, attaques (wp-login, xmlrpc, recherche de .env/.git, injection SQL). Adresses IP anonymisées et paramètres d'adresse retirés par défaut (données personnelles, RGPD) ; lignes brutes jamais renvoyées
 ├── nodejs                        (applications Passenger (« Setup Node.js App ») ; à vérifier : le sélecteur CloudLinux d'o2switch peut ne pas les lister)
 │   ├── nodejs_apps_list ............. Applications : nom, dossier, domaine et adresse, mode, état ; variables d'environnement par nom seulement (jamais les valeurs)
-│   ├── nodejs_apps_restart .......... [v2] name : Redémarre une application
-│   ├── nodejs_apps_enable ........... [v2] name, enabled : Active ou désactive une application
+│   ├── nodejs_apps_restart .......... [v2] app* : Redémarre une application à sa prochaine requête (tmp/restart.txt) ; un nom, ou un dossier de l'espace de travail, donc aussi les applications CloudLinux « Setup Node.js App ». Fait (0.39.0)
+│   ├── nodejs_apps_enable ........... [v2] name*, enabled* : Active ou désactive une application du gestionnaire d'applications de cPanel (pas celles de CloudLinux) ; la désactivation est toujours demandée. Fait (0.39.0)
 │   ├── nodejs_apps_modify ........... [v2] name, domain, base_uri, mode, env_name : Change le domaine, l'adresse, le mode ou une variable d'environnement (valeur secrète lue dans le fichier de paramétrage, jamais donnée par l'IA)
-│   ├── nodejs_apps_deps_install ..... [v2] name : Installe les dépendances (npm install)
+│   ├── nodejs_apps_deps_install ..... [v2] name*, type (npm, pip, gem) : Installe les dépendances d'une application du gestionnaire d'applications de cPanel, en arrière-plan ; toujours autorisé par l'utilisateur, car des scripts d'installation s'exécutent sur le compte. Fait (0.39.0)
 │   └── nodejs_apps_versions_list .... [idée] Versions de Node.js et Python disponibles (à vérifier : sélecteur CloudLinux d'o2switch)
 ├── security
 │   ├── security_lastlogin_get ....... Adresse IP de la dernière connexion à cPanel (une adresse inconnue est un signal d'alerte)
 │   ├── ipblocker
-│   │   ├── security_ipblocker_list ... [idée] Adresses bloquées (à vérifier : pas de fonction de liste dans l'API, lecture des règles .htaccess)
-│   │   ├── security_ipblocker_add ... [v2] ip : Bloque une adresse, une plage ou un réseau (CIDR) ; refuse de bloquer l'adresse actuelle de l'utilisateur
-│   │   └── security_ipblocker_remove ... [v2] ip : Débloque une adresse
+│   │   ├── security_ipblocker_list ... Adresses et plages bloquées : entrée, première et dernière adresse
+│   │   ├── security_ipblocker_add ... [v2] ip* : Bloque une adresse, une plage ou un réseau (CIDR), IPv4 ou IPv6 ; refuse l'adresse de la dernière connexion à cPanel, la boucle locale et les blocs plus grands qu'un /16 (IPv4) ou un /32 (IPv6) ; plus de 256 adresses : toujours demandé. Fait (0.38.0)
+│   │   └── security_ipblocker_remove ... [v2] ip* : Débloque une entrée, telle que security_ipblocker_list l'affiche. Fait (0.38.0)
 │   ├── privacy
 │   │   ├── security_privacy_list .... dir : Sous-dossiers et leur protection
 │   │   ├── security_privacy_get ..... dir : Protection d'un dossier : nom affiché, utilisateurs autorisés (jamais leurs mots de passe)
-│   │   ├── security_privacy_set ..... [v2] dir, enabled, name : Active ou retire la protection d'un dossier
+│   │   ├── security_privacy_set ..... [v2] dir*, enabled*, name : Active ou retire la protection par mot de passe d'un dossier ; les utilisateurs se gèrent dans cPanel pour l'instant ; retirer une protection est toujours demandé. Fait (0.38.0)
 │   │   ├── security_privacy_users_add ... [v2] dir, user : Ajoute un utilisateur ; mot de passe généré localement, enregistré dans le fichier de paramétrage, jamais affiché
 │   │   └── security_privacy_users_delete ... [v2] dir, user : Retire un utilisateur
 │   ├── hotlink
 │   │   ├── security_hotlink_get ..... Activée ou non, sites autorisés, extensions protégées, redirection
-│   │   └── security_hotlink_set ..... [v2] enabled, allowed_urls, extensions, redirect_url : Active, règle ou retire la protection
+│   │   └── security_hotlink_set ..... [v2] enabled*, allowed_sites, extensions, redirect_url, allow_direct : Active, règle ou retire la protection ; les domaines du compte restent toujours autorisés. Fait (0.38.0)
 │   ├── modsecurity
 │   │   ├── security_modsecurity_list ... ModSecurity activé ou non pour chaque domaine
 │   │   └── security_modsecurity_set ... [v2] domains, enabled : Active ou désactive ModSecurity pour des domaines ; la désactivation est confirmée par l'utilisateur dans son client.
@@ -428,6 +428,7 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 | `files_list`, `files_read`, `files_info_get` | `Fileman` |
 | `ftp_accounts_list` | `Ftp::list_ftp_with_disk` |
 | `git_repositories_list` | `VersionControl`, `VersionControlDeployment` |
+| `git_repositories_modify`, `git_repositories_pull` | `VersionControl::update` |
 | `account_disk_get` | `Quota`, `Email`, `Mysql` |
 | `email_accounts_list`, `email_forwarders_list`, `email_autoresponders_list`, `email_autoresponders_get`, `email_lists_list`, `email_filters_list`, `email_filters_get`, `email_spam_get` | `Email` |
 | `email_forwarders_create`, `email_forwarders_delete` | `Email::add_forwarder`, `Email::delete_forwarder` |
@@ -450,22 +451,33 @@ cpanel-mcp-fr                          [v2] = prévu pour la v2 (écriture, à a
 | `contacts_settings_get`, `calendars_delegates_list` | `DAV::get_calendar_contacts_config`, `DAV::has_shared_global_addressbook`, `CCS::list_delegates` |
 | `security_lastlogin_get` | `LastLogin::get_last_or_current_logged_in_ip` |
 | `security_privacy_list`, `security_privacy_get` | `DirectoryPrivacy::list_directories`, `is_directory_protected`, `list_users` |
+| `security_privacy_set` | `DirectoryPrivacy::configure_directory_protection` |
+| `security_ipblocker_list` | `DenyIp::listdenyips` (UAPI, sinon API 2) |
+| `security_ipblocker_add`, `security_ipblocker_remove` | `BlockIP::add_ip`, `BlockIP::remove_ip` |
 | `security_hotlink_get` | `Mime::list_hotlinks` |
+| `security_hotlink_set` | `Mime::add_hotlink`, `enable_hotlinks`, `disable_hotlinks` |
 | `security_modsecurity_list` | `ModSecurity::list_domains` |
 | `files_indexes_list`, `files_indexes_get` | `DirectoryIndexes::list_directories`, `get_indexing` |
 | `ftp_sessions_list` | `Ftp::list_sessions` |
+| `ftp_sessions_kill` | `Ftp::kill_session` |
 | `stats_sites_list` | `Stats::list_sites` |
 | `logs_archives_list`, `logs_settings_get`, `logs_phperrors_list` | `LogManager::list_archives`, `get_settings`, `list_error_logs` |
+| `logs_settings_set` | `LogManager::set_settings` |
 | `backups_restore_list`, `backups_restore_find` | `Restore::directory_listing`, `Restore::query_file_info` |
 | `nodejs_apps_list` | `PassengerApps::list_applications` |
+| `nodejs_apps_enable` | `PassengerApps::enable_application`, `disable_application` |
+| `nodejs_apps_restart` | `Fileman::save_file_content` (`tmp/restart.txt`) |
+| `nodejs_apps_deps_install` | `PassengerApps::ensure_deps` |
 | `php_compatibility_check` | `Fileman::get_file_content` on composer.json / composer.lock / WordPress headers, `LangPHP::php_get_vhost_versions` |
 | `website_checks_run`, `website_checks_list` | HTTPS to the account's own domains, `Stats::get_site_errors` |
 | `backups_contents_check` | `Restore::query_file_info`, `Fileman::get_file_information` |
 | `email_folders_list` | IMAP `LIST` / `STATUS` (mot de passe de la boîte dans le fichier de paramétrage) |
 | `files_trash_list` | `Fileman::list_files` sur `~/.trash` |
 | `git_deployments_list` | `VersionControlDeployment::retrieve` |
+| `git_deployments_run` | `VersionControlDeployment::create` |
 | `cron_jobs_list`, `cron_email_get` | API 2 `Cron::listcron`, `Cron::get_email` |
 | `ssh_keys_list` | API 2 `SSH::listkeys`, `SSH::fetchkey` (clés publiques seulement) |
+| `ssh_keys_deauthorize` | API 2 `SSH::authkey` |
 | `calendars_*`, `contacts_*` | CalDAV / CardDAV `PROPFIND` et `REPORT` sur le serveur d'agenda de cPanel (port 2080) |
 | `account_overview_get` | `Variables`, `Quota`, `DomainInfo`, `LangPHP`, `PassengerApps`, `Mysql` |
 | `output_page_get` | aucune (pages d'un résultat précédent, gardées 10 minutes en mémoire) |

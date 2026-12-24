@@ -8,11 +8,11 @@ La liste des outils est envoyée à l'IA au début de chaque conversation. Avec 
 
 | Profil | Branches | Outils | Taille approximative |
 |---|---|---|---|
-| *(aucun)* | tout | 106 | 15 000 tokens |
+| *(aucun)* | tout | 107 | 15 000 tokens |
 | `mail` | email, calendars, contacts | 30 | 4 600 tokens |
 | `web` | domains, ssl, files, php, apache, errorpage, http, website, wordpress, nodejs, git | 44 | 6 400 tokens |
 | `ops` | diagnostics, monitoring, logs, errorlog, stats, backups, cron | 28 | 3 700 tokens |
-| `security` | security, audit, ssl, ftp, ssh | 23 | 2 800 tokens |
+| `security` | security, audit, ssl, ftp, ssh | 24 | 2 800 tokens |
 | `database` | mysql | 10 | 1 200 tokens |
 
 On peut combiner (`CPANEL_TOOLSETS=mail,ops`) et nommer une branche seule (`CPANEL_TOOLSETS=dns,files`). `capabilities_get`, `account_overview_get`, `api_search`, `output_page_get` et la branche `account` restent toujours disponibles ; `capabilities_get` indique les outils écartés par le profil. Une IA différente peut recevoir un profil différent : par exemple `mail` pour l'assistant du quotidien, tout pour une session de maintenance.
@@ -38,7 +38,7 @@ Motifs bloqués d'office : `.env`, `secret`, `.ssh`, `.gnupg`, `.my.cnf`, `.htpa
 ## Fonctionnement de la détection
 
 1. `DomainInfo::list_domains` valide le jeton et donne le domaine principal.
-2. Chaque outil fait un appel de lecture léger (« sonde »). Si cPanel répond que la fonction, le module ou la fonctionnalité n'est pas disponible, l'outil est masqué. Les autres erreurs ne masquent pas l'outil. Les outils de messages n'apparaissent que si au moins une boîte est configurée dans le fichier de paramétrage.
+2. Chaque outil fait un appel de lecture léger (« sonde »). Si cPanel répond que la fonction, le module ou la fonctionnalité n'est pas disponible (en français ou en anglais), l'outil est masqué. Les autres erreurs ne masquent pas l'outil. Les outils de messages n'apparaissent que si au moins une boîte est configurée dans le fichier de paramétrage.
 3. Si le jeton est refusé, seul `capabilities_get` est proposé et explique pourquoi. Si le serveur est injoignable, tous les outils sont proposés et chaque appel signale le problème.
 
 La détection a lieu une fois au démarrage : redémarrez le serveur après un changement de fonctions, de jeton ou du fichier de paramétrage.

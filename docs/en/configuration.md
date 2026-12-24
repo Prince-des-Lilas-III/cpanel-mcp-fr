@@ -8,11 +8,11 @@ The list of tools is sent to the AI at the start of every conversation. With eve
 
 | Profile | Branches | Tools | Approximate size |
 |---|---|---|---|
-| *(none)* | everything | 106 | 15,000 tokens |
+| *(none)* | everything | 107 | 15,000 tokens |
 | `mail` | email, calendars, contacts | 30 | 4,600 tokens |
 | `web` | domains, ssl, files, php, apache, errorpage, http, website, wordpress, nodejs, git | 44 | 6,400 tokens |
 | `ops` | diagnostics, monitoring, logs, errorlog, stats, backups, cron | 28 | 3,700 tokens |
-| `security` | security, audit, ssl, ftp, ssh | 23 | 2,800 tokens |
+| `security` | security, audit, ssl, ftp, ssh | 24 | 2,800 tokens |
 | `database` | mysql | 10 | 1,200 tokens |
 
 Profiles combine (`CPANEL_TOOLSETS=mail,ops`) and a single branch can be named (`CPANEL_TOOLSETS=dns,files`). `capabilities_get`, `account_overview_get`, `api_search`, `output_page_get` and the `account` branch are always available; `capabilities_get` lists the tools left out by the profile. Different assistants can get different profiles: e.g. `mail` for the everyday assistant, everything for a maintenance session.
@@ -38,7 +38,7 @@ Built-in deny patterns: `.env`, `secret`, `.ssh`, `.gnupg`, `.my.cnf`, `.htpassw
 ## How detection works
 
 1. `DomainInfo::list_domains` validates the token and gives the main domain.
-2. Each tool runs a cheap read call ("probe"). If cPanel answers that the feature, module or function is not available, the tool is hidden. Other errors do not hide a tool. Email message tools appear only when at least one mailbox is configured in the settings file.
+2. Each tool runs a cheap read call ("probe"). If cPanel answers that the feature, module or function is not available (in English or French), the tool is hidden. Other errors do not hide a tool. Email message tools appear only when at least one mailbox is configured in the settings file.
 3. If the token is refused, only `capabilities_get` is exposed and explains why. If the server cannot be reached, every tool is exposed and each call reports the problem.
 
 Detection runs once at startup: restart the server after changing features, the token or the settings file.
